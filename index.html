@@ -389,7 +389,7 @@ const OMDB_KEY = '1f15fc7f';
 const MDBLIST_KEY = 'sgd6flad1fkhk0zyer4att5oo';
 /* ===================================================================== */
 
-const APP_VERSION = '1.9.0';
+const APP_VERSION = '1.10.0';
 window.APP_VERSION = APP_VERSION;
 const REGION = 'US';
 const IMG = 'https://image.tmdb.org/t/p/';
@@ -1368,6 +1368,12 @@ async function openInfo(type, id, sh) {
     catch (e) { problem('Ratings', e); }
     d._rLoading = false;
   }
+  // US box office for released movies: one OMDb lookup per movie per app session, not stored
+  if (type === 'movie' && d._bo === undefined && omdbKey() && d.imdb_id && (d.release_date || '9999') <= today()) {
+    d._bo = null;
+    try { const j = await omdb(d.imdb_id); d._bo = j && j.BoxOffice && j.BoxOffice !== 'N/A' ? j.BoxOffice : null; if (d._bo) paint(); }
+    catch (e) { problem('Box office', e); }
+  }
 }
 function paintInfo(sh, k) {
   if (!sheetStack.includes(sh) || sh.k !== k || !MI[k]) return;
@@ -1383,6 +1389,15 @@ function infoAddHtml(d, tv) {
   const p = prof(); if (!p) return '';
   const inList = (tv ? p.shows : p.movies).some(x => x.id === d.id);
   return inList ? `<div class="mi-inl">✓ In your ${tv ? 'Shows' : 'Movies'}</div>` : `<button class="btn sm mi-add" data-act="infoAdd">+ Add to ${tv ? 'Shows' : 'Movies'}</button>`;
+}
+/* Box office: US gross from OMDb (looked up when the sheet opens), worldwide gross and budget from TMDB */
+const money = n => n >= 1e9 ? '$' + (n / 1e9).toFixed(2).replace(/\.?0+$/, '') + 'B' : n >= 1e6 ? '$' + (n / 1e6).toFixed(1).replace(/\.0$/, '') + 'M' : '$' + Math.round(n).toLocaleString('en-US');
+function boxOfficeHtml(d) {
+  const us = d._bo ? Number(String(d._bo).replace(/[^0-9.]/g, '')) || 0 : 0, parts = [];
+  if (us > 0) parts.push(`<b>US</b> ${money(us)}`);
+  if (d.revenue > 0 && d.revenue >= us) parts.push(`<b>Worldwide</b> ${money(d.revenue)}`);
+  if (d.budget > 0) parts.push(`<b>Budget</b> ${money(d.budget)}`);
+  return parts.length ? `<div class="mi-h">Box office</div><div class="mi-line">${parts.join(' · ')}</div>` : '';
 }
 /* "More like this": TMDB recommendations, topped up with similar titles */
 function simHtml(d, type) {
@@ -1514,6 +1529,7 @@ function movieInfoHtml(d) {
     ${music.length ? `<div class="mi-h">Music</div><div class="mi-line">${peopleLinks(music)}</div>` : ''}
     ${castHtml(cast.map(p => ({ id: p.id, name: p.name, img: p.profile_path, role: p.character })))}
     ${rel ? `<div class="mi-h">Release</div><div class="mi-line">${rel}</div>` : ''}
+    ${boxOfficeHtml(d)}
     ${parentsGuideHtml(cert, mDesc, d.imdb_id || c.imdb, d.title)}
     ${simHtml(d, 'movie')}`;
 }
