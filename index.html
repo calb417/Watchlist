@@ -271,6 +271,24 @@ body.welcome { padding-top: 0; }
 .btn { display: block; width: 100%; border: 0; background: var(--accent); color: #fff; border-radius: 13px; padding: 13px 16px; font-size: 16px; font-weight: 650; }
 .btn.ghost { background: var(--chip); color: var(--text); }
 .btn.sm { padding: 10px 12px; font-size: 15px; }
+.btn:disabled { opacity: .45; }
+.stars { position: relative; display: inline-block; color: rgba(127,127,135,.35); line-height: 1; letter-spacing: 0; white-space: nowrap; vertical-align: -1px; }
+.stars::before { content: '★★★★★'; }
+.stars > span { position: absolute; left: 0; top: 0; overflow: hidden; color: #f5b301; }
+.stars > span::before { content: '★★★★★'; }
+.stars.big { font-size: 24px; }
+.stars.huge { font-size: 50px; }
+.myrate { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; width: 100%; margin: 2px 0 6px; padding: 10px 12px; border: 0; border-radius: 12px; background: var(--chip); color: var(--text); text-align: left; font-size: 15px; }
+.myrate small { font-size: 12.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: var(--sub); }
+.myrate em { font-style: normal; color: var(--sub); font-size: 14px; }
+.myrate.none { color: var(--accent); font-weight: 650; }
+.rate-h { margin: 0 40px 4px 0; font-size: 20px; }
+.rate-t { color: var(--sub); font-size: 15px; margin-bottom: 14px; }
+.rate-row { display: flex; align-items: center; justify-content: center; gap: 12px; }
+.rate0 { flex: none; width: 40px; height: 40px; border-radius: 50%; border: 1.5px solid var(--line); background: none; color: var(--sub); font-weight: 700; font-size: 15px; }
+.rpick { touch-action: none; padding: 4px 0; cursor: pointer; }
+.rate-val { text-align: center; color: var(--sub); font-size: 15px; margin: 8px 0 16px; min-height: 20px; }
+.rate-btns { display: grid; gap: 10px; }
 .sheet .opt { display: flex; align-items: center; justify-content: space-between; width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--line); background: none; padding: 14px 4px; font-size: 16px; }
 .sheet .opt small { color: var(--sub); }
 
@@ -389,7 +407,7 @@ const OMDB_KEY = '1f15fc7f';
 const MDBLIST_KEY = 'sgd6flad1fkhk0zyer4att5oo';
 /* ===================================================================== */
 
-const APP_VERSION = '1.10.0';
+const APP_VERSION = '1.11.0';
 window.APP_VERSION = APP_VERSION;
 const REGION = 'US';
 const IMG = 'https://image.tmdb.org/t/p/';
@@ -438,7 +456,7 @@ function fmtRun(m) { if (!m) return ''; return m >= 60 ? `${Math.floor(m / 60)}h
 function load(k) { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { problem('Reading saved data', e); return null; } }
 let D = load(LS_DATA);
 if (!D || typeof D !== 'object' || !Array.isArray(D.profiles)) D = { profiles: [], active: null, tab: 'shows', lastRefresh: 0 };
-D.settings = Object.assign({ win: 14, tmdbKey: '', omdbKey: '', mdbKey: '', ghToken: '', newAt: 'top', pg: false, epLine: 'behind' }, D.settings || {});
+D.settings = Object.assign({ win: 14, tmdbKey: '', omdbKey: '', mdbKey: '', ghToken: '', newAt: 'top', pg: false, epLine: 'behind', rate: false }, D.settings || {});
 /* Episode line on TV cards (Settings): 'behind' = S3E7 · 2 behind (default), 'last' = Last watched S3E7, 'next' = Next: S3E8 */
 const EP_LINE = [['behind', 'Behind'], ['last', 'Last watched'], ['next', 'Next up']];
 if (!EP_LINE.some(([v]) => v === D.settings.epLine)) D.settings.epLine = 'behind';
@@ -473,7 +491,7 @@ function save() {
    ===================================================================== */
 const GIST_FILE = 'watchlist-profile.json';
 const GIST_DESC = 'Watchlist shared profile';
-const SYNC_FIELDS = { tv: ['title', 'poster', 'year', 'rank', 'added', 'pos', 'sp', 'arch', 'archOn'], movie: ['title', 'poster', 'year', 'rank', 'added', 'seen', 'seenOn'] };
+const SYNC_FIELDS = { tv: ['title', 'poster', 'year', 'rank', 'added', 'pos', 'sp', 'arch', 'archOn'], movie: ['title', 'poster', 'year', 'rank', 'added', 'seen', 'seenOn', 'rating'] };
 const ghToken = () => (D.settings.ghToken || '').trim();
 const listOf = (pr, kind) => kind === 'tv' ? pr.shows : pr.movies;
 const fieldSig = v => JSON.stringify(v === undefined ? null : v);
@@ -484,7 +502,11 @@ function stamp(pr) {
   for (const kind of ['tv', 'movie']) for (const it of listOf(pr, kind)) {
     const k = kind + ':' + it.id; seen.add(k);
     const sg = sy.sig[k] || (sy.sig[k] = {}); it._u = it._u || {};
-    for (const f of SYNC_FIELDS[kind]) { const v = fieldSig(it[f]); if (sg[f] !== v) { sg[f] = v; it._u[f] = now; changed = true; } }
+    for (const f of SYNC_FIELDS[kind]) {
+      const v = fieldSig(it[f]);
+      if (sg[f] === undefined && v === 'null') { sg[f] = v; continue; } // a field added in a newer version, still empty: not a change
+      if (sg[f] !== v) { sg[f] = v; it._u[f] = now; changed = true; }
+    }
   }
   for (const k of Object.keys(sy.sig)) if (!seen.has(k)) { delete sy.sig[k]; sy.tomb[k] = now; changed = true; }
   return changed;
@@ -1037,7 +1059,7 @@ function showCard(s, mode) {
 function movieCard(m) {
   const c = C['movie:' + m.id], st = movieState(m);
   const title = (c && c.title) || m.title, year = (c && c.year) || m.year;
-  const line = [c && c.runtime && V('movie', 'runtime') ? fmtRun(c.runtime) : '', m.seen ? '' : cardScores(c, 'movie'),
+  const line = [c && c.runtime && V('movie', 'runtime') ? fmtRun(c.runtime) : '', m.seen && D.settings.rate && validRating(m.rating) !== null ? starsHtml(m.rating) : '', m.seen ? '' : cardScores(c, 'movie'),
     st.sec === 'now' ? cardService(c, 'movie') : '', st.html].filter(Boolean).join(' · ');
   const right = m.seen ? `<button class="plus txt quiet" data-act="unseen" data-id="${m.id}">Restore</button>`
     : `<button class="plus txt" data-act="seen" data-id="${m.id}">Seen</button>`;
@@ -1521,6 +1543,7 @@ function movieInfoHtml(d) {
   const prov = infoProviders(d, c);
   return `<div class="mi-top">${posterHtml(d.poster_path, d.title)}<div><h2>${esc(d.title)}</h2>
       <div class="mi-facts">${facts}${genres ? `<br>${esc(genres)}` : ''}</div>${rate ? `<div class="mi-rate">${rate}</div>` : ''}${infoAddHtml(d, false)}</div></div>
+    ${yourRatingHtml(d)}
     ${provHtml(prov, rentBuyHtml(d))}
     ${d.tagline ? `<p class="tagline">${esc(d.tagline)}</p>` : ''}
     <p class="mi-ov">${d.overview ? esc(d.overview) : '<span class="dim">No synopsis available yet.</span>'}</p>
@@ -1791,6 +1814,9 @@ function settingsHtml() {
   <h3>Details pages</h3>
   <div class="seg">${[[true, 'Parents guide on'], [false, 'Off']].map(([v, l]) => `<button class="${!!D.settings.pg === v ? 'on' : ''}" data-act="pg" data-v="${v ? 1 : 0}">${l}</button>`).join('')}</div>
   <p class="note">Adds the age rating, what it means, and links to IMDb's and Common Sense Media's parents guides at the bottom of each details page.</p>
+  <h3>Movie ratings</h3>
+  <div class="seg">${[[true, 'Rate movies'], [false, 'Off']].map(([v, l]) => `<button class="${!!D.settings.rate === v ? 'on' : ''}" data-act="rateSet" data-v="${v ? 1 : 0}">${l}</button>`).join('')}</div>
+  <p class="note">When you tap Seen, asks for your rating (0–5 stars, half stars too). Your rating shows on the movie's details page and in the Seen list; tap it there to change it.</p>
   <h3>API keys</h3><div class="group pad">
     <label class="fld">TMDB key<input type="text" id="kT" value="${esc(D.settings.tmdbKey)}" placeholder="${builtT ? 'Using the built-in key' : 'Not set'}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></label>
     <label class="fld">OMDb key<input type="text" id="kO" value="${esc(D.settings.omdbKey)}" placeholder="${builtO ? 'Using the built-in key' : 'Not set'}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></label>
@@ -1877,6 +1903,52 @@ function openSeen() {
   }, { live: true, after: pg => pg.body.querySelectorAll('.list').forEach(l => attachGestures(l, { sortable: false, swipe: true })) });
 }
 
+/* ---------- movie ratings (Settings → Movie ratings; off by default) ----------
+   0–5 stars in half steps, kept on the movie as m.rating (null = not rated) and synced with shared profiles */
+const validRating = v => (typeof v === 'number' && v >= 0 && v <= 5 && v * 2 === Math.round(v * 2)) ? v : null;
+const ratingWords = v => v === 0 ? 'No stars' : `${Math.floor(v)}${v % 1 ? '½' : ''} star${v === 1 ? '' : 's'}`;
+const starsHtml = (v, cls) => `<span class="stars${cls ? ' ' + cls : ''}" role="img" aria-label="${ratingWords(v)}"><span style="width:${v / 5 * 100}%"></span></span>`;
+function yourRatingHtml(d) {
+  const m = D.settings.rate && prof() && prof().movies.find(x => x.id === d.id);
+  if (!m || !m.seen) return '';
+  const v = validRating(m.rating);
+  return v === null ? `<button class="myrate none" data-act="rateOpen" data-id="${m.id}">☆ Rate this movie</button>`
+    : `<button class="myrate" data-act="rateOpen" data-id="${m.id}"><small>Your rating</small>${starsHtml(v, 'big')}<em>${ratingWords(v)}</em></button>`;
+}
+/* The rate window. after(): runs once it closes, whether rated or not (used for the Seen button's Undo) */
+function openRate(id, after) {
+  const m = findMovie(id); if (!m) return;
+  const c = C['movie:' + m.id], title = (c && c.title) || m.title, cur = validRating(m.rating);
+  let val = cur, done = false;
+  const finish = () => { if (done) return; done = true; if (after) after(); };
+  const sh = showSheet(`<h2 class="rate-h">${cur === null ? 'Would you like to rate this movie?' : 'Your rating'}</h2>
+    <div class="rate-t">${esc(title)}</div>
+    <div class="rate-row"><button class="rate0" data-act="rateZero" aria-label="No stars">0</button><div class="rpick">${starsHtml(val || 0, 'huge')}</div></div>
+    <div class="rate-val">${val === null ? 'Tap or slide across the stars' : ratingWords(val)}</div>
+    <div class="rate-btns"><button class="btn" data-act="rateSave"${val === null ? ' disabled' : ''}>Save rating</button>
+      <button class="btn ghost" data-act="rateSkip">${cur === null ? 'No thanks' : 'Cancel'}</button></div>
+    ${cur !== null ? '<button class="linkb" data-act="rateClear">Remove rating</button>' : ''}`, { onClose: finish });
+  sh.rate = { id: m.id, get: () => val };
+  const pick = sh.el.querySelector('.rpick'), fill = pick.querySelector('.stars > span');
+  const show = () => {
+    fill.style.width = (val || 0) / 5 * 100 + '%';
+    sh.el.querySelector('.rate-val').textContent = val === null ? 'Tap or slide across the stars' : ratingWords(val);
+    sh.el.querySelector('[data-act=rateSave]').disabled = val === null;
+  };
+  sh.setVal = v => { val = v; show(); };
+  const at = e => { const r = pick.querySelector('.stars').getBoundingClientRect(); const x = (e.touches ? e.touches[0].clientX : e.clientX) - r.left;
+    val = Math.min(5, Math.max(0.5, Math.ceil(x / r.width * 10) / 2)); show(); };
+  pick.addEventListener('pointerdown', e => { e.preventDefault(); pick.setPointerCapture && pick.setPointerCapture(e.pointerId); at(e); pick._down = true; });
+  pick.addEventListener('pointermove', e => { if (pick._down) at(e); });
+  const up = () => { pick._down = false; };
+  pick.addEventListener('pointerup', up); pick.addEventListener('pointercancel', up);
+}
+function setRating(id, v) {
+  const m = findMovie(id); if (!m) return;
+  m.rating = v; save(); render();
+  for (const sh of sheetStack) if (sh.k === 'movie:' + id) paintInfo(sh, sh.k);
+}
+
 /* ---------- profiles, backup ---------- */
 function createProfile(name) {
   const p = { id: newId(), name: name.trim().slice(0, 30) || 'Me', shows: [], movies: [] };
@@ -1915,7 +1987,7 @@ function cleanImport(obj) {
     sp: Array.isArray(s.sp) ? s.sp.map(num) : [], added: s.added || today(), arch: !!s.arch, archOn: s.archOn || null }));
   const movies = (Array.isArray(pr.movies) ? pr.movies : []).filter(m => m && num(m.id)).map(m => ({
     id: num(m.id), title: String(m.title || ''), poster: m.poster || null, year: String(m.year || ''), rank: num(m.rank),
-    seen: !!m.seen, seenOn: m.seenOn || null, streaming: typeof m.streaming === 'boolean' ? m.streaming : null, newly: null, added: m.added || today() }));
+    seen: !!m.seen, seenOn: m.seenOn || null, rating: validRating(m.rating), streaming: typeof m.streaming === 'boolean' ? m.streaming : null, newly: null, added: m.added || today() }));
   normalizeRanks(shows); normalizeRanks(movies);
   return { name: String(pr.name || 'Imported').slice(0, 30), shows, movies };
 }
@@ -2031,7 +2103,17 @@ const ACT = {
     if (!confirm(`Delete “${titleOf(s)}”?\n\nThis removes it completely. Only a backup can bring it back.`)) { closeRow(G.openRow); return; }
     p.shows = p.shows.filter(x => x !== s); normalizeRanks(p.shows); save(); render();
   },
-  seen(b) { const m = findMovie(b.dataset.id); m.seen = true; m.seenOn = today(); m.newly = null; save(); render(); toast(`Moved “${titleOf(m)}” to Seen`, 'Undo', () => { m.seen = false; m.seenOn = null; save(); render(); }); },
+  seen(b) {
+    const m = findMovie(b.dataset.id); m.seen = true; m.seenOn = today(); m.newly = null; save(); render();
+    const undo = () => toast(`Moved “${titleOf(m)}” to Seen`, 'Undo', () => { m.seen = false; m.seenOn = null; save(); render(); });
+    if (D.settings.rate && validRating(m.rating) === null) openRate(m.id, () => setTimeout(undo, 300)); else undo();
+  },
+  rateOpen(b) { openRate(b.dataset.id); },
+  rateZero(b) { const sh = sheetOf(b); if (sh && sh.setVal) sh.setVal(0); },
+  rateSave(b) { const sh = sheetOf(b); if (!sh || !sh.rate) return; const v = sh.rate.get(); if (v === null) return; const id = sh.rate.id; closeSheet(); setRating(id, v); toast(`Rated ${ratingWords(v).toLowerCase()}`); },
+  rateSkip(b) { closeSheet(); },
+  rateClear(b) { const sh = sheetOf(b); if (!sh || !sh.rate) return; const id = sh.rate.id; closeSheet(); setRating(id, null); toast('Rating removed'); },
+  rateSet(b) { D.settings.rate = b.dataset.v === '1'; save(); render(); rerenderSettings(); },
   unseen(b) { const m = findMovie(b.dataset.id); m.seen = false; m.seenOn = null; save(); render(); toast(`“${titleOf(m)}” is back in your list`); refresh(); },
   delMovie(b) {
     const p = prof(), m = findMovie(b.dataset.id);
