@@ -439,7 +439,7 @@ const MDBLIST_KEY = 'sgd6flad1fkhk0zyer4att5oo';
 const WATCHMODE_KEY = 'wm_O07ECDAPeJGzzNKRCtOLuke3U1AiRROe3Y443P48t7c';
 /* ===================================================================== */
 
-const APP_VERSION = '1.13.0';
+const APP_VERSION = '1.13.1';
 window.APP_VERSION = APP_VERSION;
 const REGION = 'US';
 const IMG = 'https://image.tmdb.org/t/p/';
@@ -1986,7 +1986,7 @@ function settingsHtml() {
     <p>This app uses the TMDB API but is not endorsed or certified by TMDB.</p>
     <p>Streaming availability provided by JustWatch.</p>
     <p>Ratings via OMDb and MDBList.</p>
-    <p>Awards and award show nominees from Wikidata and OMDb.</p>
+    <p>Awards from Wikidata and OMDb; award show nominees from Wikipedia.</p>
     ${wmKey() ? '<p>Rent and buy prices from Watchmode.</p>' : ''}
     <p>Watchlist v${APP_VERSION}</p>
   </div>`;
@@ -2122,46 +2122,106 @@ async function checkAwardShows(force) {
   if (!force && AWS && AWS.at === today()) return;
   awChecking = true;
   try {
-    const y = +today().slice(0, 4), names = [];
-    for (const sh of AWARD_SEASON) for (const yr of [y, y + 1]) for (const l of sh.labels(ordinal(yr - sh.base))) names.push([l, sh.key, yr]);
-    const q = `SELECT ?name ?cer ?date ?work ?workLabel ?imdb ?tm ?tt ?awardLabel ?whoLabel WHERE {
-  VALUES ?name { ${names.map(([l]) => JSON.stringify(l) + '@en').join(' ')} }
-  ?cer rdfs:label ?name .
-  OPTIONAL { ?cer wdt:P585 ?date }
-  { ?work p:P1411 ?st . ?st ps:P1411 ?award ; pq:P805 ?cer . OPTIONAL { ?st pq:P2453 ?who } }
-  UNION { ?who p:P1411 ?st . ?st ps:P1411 ?award ; pq:P805 ?cer ; pq:P1686 ?work . }
-  OPTIONAL { ?work wdt:P345 ?imdb } OPTIONAL { ?work wdt:P4947 ?tm } OPTIONAL { ?work wdt:P4983 ?tt }
-  SERVICE wikibase:label { bd:serviceParam wikibase:language "en". }
-} LIMIT 5000`;
-    let r;
-    try { r = await fetch('https://query.wikidata.org/sparql?format=json&query=' + encodeURIComponent(q)); }
-    catch (e) { throw new ApiError("Couldn't reach Wikidata for award show nominees."); }
-    if (!r.ok) throw new ApiError('Wikidata error ' + r.status + ' while checking award shows.');
-    const rows = ((await r.json()).results || {}).bindings || [];
-    const val = (b, k) => b[k] && b[k].value, qid = u => String(u || '').split('/').pop();
-    const cers = new Map();
-    for (const b of rows) {
-      const label = val(b, 'name'), meta = names.find(([l]) => l === label); if (!meta) continue;
-      const imdb = val(b, 'imdb'), tm = val(b, 'tm'), tt = val(b, 'tt');
-      if (!(imdb && /^tt\d+$/.test(imdb)) && !tm && !tt) continue; // only films and shows
-      const id = qid(val(b, 'cer'));
-      const c = cers.get(id) || { id, key: meta[1], year: meta[2], label, date: (val(b, 'date') || '').slice(0, 10) || null, works: {} };
-      const wid = qid(val(b, 'work'));
-      const w = c.works[wid] || (c.works[wid] = { title: val(b, 'workLabel') || '', imdb: imdb || null, tmdb: tm ? ['movie', +tm] : tt ? ['tv', +tt] : null, noms: [] });
-      const award = val(b, 'awardLabel') || ''; if (!award || /^Q\d+$/.test(award)) continue;
-      const cat = award.replace(/^.*?\bAwards?\s+for\s+/i, '').replace(/^.*?\bEmmy Award for\s+/i, '');
-      const who = val(b, 'whoLabel'); const nom = cat + (who && !/^Q\d+$/.test(who) && who !== w.title ? ` (${who})` : '');
-      if (!w.noms.includes(nom)) w.noms.push(nom);
-      cers.set(id, c);
+    const t = today(), y = +t.slice(0, 4), cand = [];
+    for (const sh of AWARD_SEASON) for (const yr of [y, y + 1]) {
+      if (addDays(`${yr}-${sh.end}`, 45) < t) continue; // long over
+      for (const l of sh.labels(ordinal(yr - sh.base))) cand.push({ title: l, key: sh.key, year: yr });
     }
-    // a person-less nomination is dropped when the same category also names the person
-    for (const c of cers.values()) for (const w of Object.values(c.works))
-      w.noms = w.noms.filter(n => n.includes(' (') || !w.noms.some(o => o !== n && o.startsWith(n + ' (')));
-    AWS = { at: today(), cers: [...cers.values()].filter(c => Object.keys(c.works).length) };
+    // 1. which ceremony pages exist on Wikipedia (renamed ones follow their redirect)
+    const q = await wikiApi({ action: 'query', redirects: 1, titles: cand.map(c => c.title).join('|') });
+    const qq = q.query || {}, final = {};
+    for (const n of qq.normalized || []) final[n.from] = n.to;
+    for (const r of qq.redirects || []) final[r.from] = r.to;
+    const exists = new Set(Object.values(qq.pages || {}).filter(p => !('missing' in p)).map(p => p.title));
+    const pages = new Map();
+    for (const c of cand) { let tt = c.title; for (let i = 0; i < 3 && final[tt]; i++) tt = final[tt]; if (exists.has(tt) && !pages.has(tt)) pages.set(tt, c); }
+    // 2. read each page's date and nominee tables
+    const cers = [];
+    for (const [title, c] of pages) {
+      const j = await wikiApi({ action: 'parse', page: title, prop: 'text', disableeditsection: 1, disablelimitreport: 1 });
+      const doc = new DOMParser().parseFromString((j.parse && j.parse.text && j.parse.text['*']) || '', 'text/html');
+      const date = wikiDate(doc);
+      if (date && date < t) continue;
+      const works = wikiNominees(doc);
+      if (!Object.keys(works).length) continue; // nominees not announced yet
+      cers.push({ id: title, key: c.key, year: c.year, label: title, date, works });
+    }
+    // 3. match each title to TMDB through Wikidata (TMDB / IMDb ids); the rest are searched by name later
+    const all = cers.flatMap(c => Object.entries(c.works));
+    const hrefs = [...new Set(all.map(([wid]) => wid).filter(w => !w.startsWith('?')))];
+    const qid = {};
+    for (let i = 0; i < hrefs.length; i += 50) {
+      const r = await wikiApi({ action: 'query', redirects: 1, prop: 'pageprops', ppprop: 'wikibase_item', titles: hrefs.slice(i, i + 50).join('|') });
+      const rq = r.query || {}, back = {};
+      for (const n of [...(rq.normalized || []), ...(rq.redirects || [])]) back[n.to] = (back[n.to] || []).concat(back[n.from] || [n.from]);
+      for (const p of Object.values(rq.pages || {})) { const id = p.pageprops && p.pageprops.wikibase_item; if (!id) continue; qid[p.title] = id; for (const f of back[p.title] || []) qid[f] = id; }
+    }
+    const ids = [...new Set(Object.values(qid))], claims = {};
+    for (let i = 0; i < ids.length; i += 50) {
+      const r = await wikiApi({ action: 'wbgetentities', ids: ids.slice(i, i + 50).join('|'), props: 'claims' }, 'www.wikidata.org');
+      for (const [id, e] of Object.entries(r.entities || {})) {
+        const v = pr => { const c = e.claims && e.claims[pr]; return c && c[0] && c[0].mainsnak && c[0].mainsnak.datavalue ? c[0].mainsnak.datavalue.value : null; };
+        claims[id] = { tm: v('P4947'), tt: v('P4983'), imdb: v('P345') };
+      }
+    }
+    for (const [wid, w] of all) {
+      const cl = claims[qid[wid]] || {};
+      if (cl.tm) w.tmdb = ['movie', +cl.tm]; else if (cl.tt) w.tmdb = ['tv', +cl.tt];
+      if (cl.imdb && /^tt\d+$/.test(cl.imdb)) w.imdb = cl.imdb;
+    }
+    AWS = { at: t, cers };
     try { localStorage.setItem(LS_AWARDS, JSON.stringify(AWS)); } catch (e) { /* full: keep in memory */ }
     render(); rerenderSettings();
   } catch (e) { problemOnce('Award show alerts', e); }
   finally { awChecking = false; }
+}
+async function wikiApi(params, host) {
+  const u = `https://${host || 'en.wikipedia.org'}/w/api.php?` + new URLSearchParams(Object.assign({ format: 'json', formatversion: 1, origin: '*' }, params));
+  let r;
+  try { r = await fetch(u); } catch (e) { throw new ApiError("Couldn't reach Wikipedia for award show nominees."); }
+  if (!r.ok) throw new ApiError((host ? 'Wikidata' : 'Wikipedia') + ' error ' + r.status + ' while checking award shows.');
+  return r.json();
+}
+const addDays = (iso, n) => { const d = new Date(iso + 'T12:00:00'); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); };
+// Ceremony date from the page's infobox ("Date: January 10, 2027")
+function wikiDate(doc) {
+  const th = [...doc.querySelectorAll('.infobox th')].find(x => /^\s*date\s*$/i.test(x.textContent)); if (!th) return null;
+  const td = th.parentElement && th.parentElement.querySelector('td'); if (!td) return null;
+  const iso = (td.textContent.match(/\b(\d{4}-\d{2}-\d{2})\b/) || [])[1]; if (iso) return iso;
+  const d = new Date(td.textContent.replace(/\[[^\]]*\]|\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim());
+  return isNaN(d) ? null : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+// Nominee tables: each header cell names a category, the cell under it lists nominees (the title is in italics)
+function wikiNominees(doc) {
+  const works = {}, clean = x => (x || '').replace(/\[[^\]]*\]/g, '').replace(/\s+/g, ' ').trim();
+  for (const table of doc.querySelectorAll('table.wikitable')) {
+    let heads = [];
+    for (const tr of table.rows) {
+      const cells = [...tr.cells];
+      if (cells.length && cells.every(c => c.tagName === 'TH')) { heads = []; for (const c of cells) for (let k = 0; k < (c.colSpan || 1); k++) heads.push(clean(c.textContent)); continue; }
+      let col = 0;
+      for (const c of cells) {
+        const inCell = c.tagName === 'TD' && c.querySelector(':scope > div, :scope > p > b, :scope > b');
+        const cat = c.tagName === 'TD' ? (heads[col] || (inCell && clean(inCell.textContent))) : null; col += c.colSpan || 1;
+        if (!cat || /^(nominations?|wins?|awards?|films?|series|programs?|network|presenters?|name|role)$/i.test(cat)) continue;
+        for (const li of c.querySelectorAll('li')) {
+          const it = [...li.querySelectorAll(':scope > i, :scope > b > i, :scope > i > b, :scope > b i')].find(x => x.querySelector('a') || x.textContent.trim());
+          if (!it) continue;
+          const a = it.querySelector('a'), title = clean(it.textContent);
+          if (!title) continue;
+          const wid = a && a.getAttribute('href') && /^\/wiki\//.test(a.getAttribute('href')) && !/redlink=1/.test(a.getAttribute('href'))
+            ? decodeURIComponent(a.getAttribute('href').slice(6)).replace(/_/g, ' ').replace(/#.*$/, '') : '?' + title;
+          // the person comes before the title ("Emily Blunt – Disclosure Day"); song titles in quotes are skipped
+          const lead = clean([...li.childNodes].slice(0, [...li.childNodes].indexOf(it.closest('li > *') || it)).map(n => n.textContent).join(' ')).replace(/\s*[–—-]\s*$/, '');
+          const who = lead && !/^["“]/.test(lead) ? lead : '';
+          const w = works[wid] || (works[wid] = { title, imdb: null, tmdb: null, noms: [] });
+          const nom = cat + (who ? ` (${who})` : '');
+          if (!w.noms.includes(nom)) w.noms.push(nom);
+        }
+      }
+    }
+  }
+  return works;
 }
 const cerEnd = c => c.date || `${c.year}-${(AWARD_SEASON.find(s => s.key === c.key) || {}).end || '12-31'}`;
 const cerName = c => (AWARD_SEASON.find(s => s.key === c.key) || {}).name || c.label;
@@ -2172,15 +2232,16 @@ function activeCeremonies() {
 }
 function awardBanners() {
   return activeCeremonies().filter(c => !D.settings.awDismissed[c.id]).map(c => {
-    const n = Object.keys(c.works).length, p = prof(), have = Object.values(c.works).filter(w => w.tmdb && (w.tmdb[0] === 'tv' ? p.shows : p.movies).some(x => x.id === w.tmdb[1])).length;
+    const n = Object.keys(c.works).length, p = prof(), have = Object.values(c.works).filter(w => { const i = w.tmdb ? { media_type: w.tmdb[0], id: w.tmdb[1] } : AWP[nkey(w)]; return i && i.id && (i.media_type === 'tv' ? p.shows : p.movies).some(x => x.id === i.id); }).length;
     return `<div class="banner awb"><span class="awb-i">🏆</span><span class="awb-t"><b>${esc(cerName(c))}</b> ${c.date ? fmtDate(c.date, false) : esc(String(c.year))}<small>${n} nominated title${n === 1 ? '' : 's'}${have ? ` · ${have} in your lists` : ''}</small></span>
       <button data-act="awOpen" data-id="${esc(c.id)}">Nominees</button><button class="awb-x" data-act="awDismiss" data-id="${esc(c.id)}" aria-label="Dismiss">✕</button></div>`;
   }).join('');
 }
 /* Nominees page: biggest categories first, then most nominations; tick titles and add them in one go */
 const AWP = {}; // TMDB lookups for nominee rows, memory only
-async function nomineeInfo(w) {
-  const k = w.tmdb ? w.tmdb.join(':') : 'imdb:' + w.imdb;
+const nkey = w => w.tmdb ? w.tmdb.join(':') : w.imdb ? 'imdb:' + w.imdb : 'name:' + w.title;
+async function nomineeInfo(w, year) {
+  const k = nkey(w);
   if (AWP[k]) return AWP[k];
   let r = null;
   if (w.tmdb) { const d = await tmdb(`/${w.tmdb[0]}/${w.tmdb[1]}`, {}); r = { media_type: w.tmdb[0], id: d.id, title: d.title, name: d.name, poster_path: d.poster_path, release_date: d.release_date, first_air_date: d.first_air_date }; }
@@ -2188,6 +2249,13 @@ async function nomineeInfo(w) {
     const f = await tmdb(`/find/${w.imdb}`, { external_source: 'imdb_id' });
     const m = (f.movie_results || [])[0], t = (f.tv_results || [])[0], x = m || t;
     if (x) r = Object.assign({}, x, { media_type: m ? 'movie' : 'tv' });
+  }
+  if (!r && w.title) { // no ids anywhere: search TMDB by name, preferring an exact title from the award year
+    const res = ((await tmdb('/search/multi', { query: w.title, include_adult: 'false', language: 'en-US' })).results || []).filter(x => x.media_type === 'movie' || x.media_type === 'tv');
+    const norm = v => normQ(v).replace(/^the /, ''), yr = x => +((x.release_date || x.first_air_date || '0').slice(0, 4));
+    const exact = res.filter(x => norm(x.title || x.name) === norm(w.title));
+    const pick = exact.sort((a, b) => Math.abs((year || 0) - 1 - yr(a)) - Math.abs((year || 0) - 1 - yr(b)))[0] || null;
+    if (pick) r = pick;
   }
   return (AWP[k] = r || { missing: true });
 }
@@ -2197,7 +2265,7 @@ function openNominees(id) {
   const works = Object.entries(c.works).map(([wid, w]) => Object.assign({ wid }, w, { best: Math.min(...w.noms.map(catRank)), noms: w.noms.slice().sort((a, b) => catRank(a) - catRank(b) || a.localeCompare(b)) }))
     .sort((a, b) => a.best - b.best || b.noms.length - a.noms.length || a.title.localeCompare(b.title));
   const pg = openPage(cerName(c) + ' nominees', () => {
-    const p = prof(), info = w => AWP[w.tmdb ? w.tmdb.join(':') : 'imdb:' + w.imdb];
+    const p = prof(), info = w => AWP[nkey(w)];
     const kindOf = w => { const i = info(w); return i && i.media_type || (w.tmdb && w.tmdb[0]) || ''; };
     const inList = w => { const i = info(w); return i && i.id && (i.media_type === 'tv' ? p.shows : p.movies).some(x => x.id === i.id); };
     const shown = works.filter(w => st.filter === 'all' || kindOf(w) === st.filter);
@@ -2217,13 +2285,13 @@ function openNominees(id) {
       <div style="height:84px"></div>
       <div class="nbar"><button class="btn" data-act="awAdd"${st.pick.size ? '' : ' disabled'}>${st.pick.size ? `Add ${st.pick.size} to my lists` : 'Tick titles to add'}</button></div>`;
   }, { live: true, right: () => `<button data-act="awDismiss" data-id="${esc(c.id)}">${D.settings.awDismissed[c.id] ? '' : 'Dismiss'}</button>`, after: p => { p.state = st; p.cer = c; p.works = works; } });
-  pool(works.slice(), 4, async w => { await nomineeInfo(w); }, w => `Award nominee "${w.title}"`).then(() => { if (pageStack.includes(pg)) pg.render(); });
+  pool(works.slice(), 4, async w => { await nomineeInfo(w, c.year); }, w => `Award nominee "${w.title}"`).then(() => { if (pageStack.includes(pg)) pg.render(); });
 }
 async function addNominees(pg) {
   const st = pg.state, chosen = pg.works.filter(w => st.pick.has(w.wid));
   const items = [];
   for (const w of chosen) {
-    const i = AWP[w.tmdb ? w.tmdb.join(':') : 'imdb:' + w.imdb]; if (!i || i.missing) continue;
+    const i = AWP[nkey(w)]; if (!i || i.missing) continue;
     const it = addItem(i); if (it) items.push([it, i.media_type === 'tv']); // shows come in as Not started
   }
   st.pick.clear(); save(); render(); pg.render();
@@ -2403,7 +2471,7 @@ const ACT = {
   awPick(b) { const pg = pageStack[pageStack.length - 1], w = b.dataset.w; if (pg.state.pick.has(w)) pg.state.pick.delete(w); else pg.state.pick.add(w); pg.render(); },
   awSelAll() {
     const pg = pageStack[pageStack.length - 1], st = pg.state, p = prof();
-    const ok = pg.works.filter(w => { const i = AWP[w.tmdb ? w.tmdb.join(':') : 'imdb:' + w.imdb]; return i && !i.missing && (st.filter === 'all' || i.media_type === st.filter) && !(i.media_type === 'tv' ? p.shows : p.movies).some(x => x.id === i.id); });
+    const ok = pg.works.filter(w => { const i = AWP[nkey(w)]; return i && !i.missing && (st.filter === 'all' || i.media_type === st.filter) && !(i.media_type === 'tv' ? p.shows : p.movies).some(x => x.id === i.id); });
     if (ok.every(w => st.pick.has(w.wid))) st.pick.clear(); else ok.forEach(w => st.pick.add(w.wid));
     pg.render();
   },
