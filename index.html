@@ -98,6 +98,7 @@ svg { display: block; }
 .ib:active { background: rgba(255,255,255,.12); }
 .ib svg { width: 24px; height: 24px; }
 #refBtn.spin svg { animation: spin 0.9s linear infinite; }
+.ib[hidden] { display: none; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
 #ptr { position: fixed; z-index: 15; left: 0; right: 0; top: calc(var(--hh) + var(--st)); text-align: center; font-size: 13px; color: var(--sub); padding: 9px; opacity: 0; transform: translateY(-6px); transition: transform .15s; pointer-events: none; }
@@ -298,6 +299,8 @@ body.welcome { padding-top: 0; }
 .aw-l em.w { color: #c99700; }
 .aw-more { margin: 4px 0 6px; padding: 4px 0; }
 .awb { align-items: center; }
+.awrow { display: flex; align-items: center; gap: 12px; width: 100%; border: 0; background: var(--chip); color: var(--text); border-radius: 14px; padding: 12px 14px; margin: 0 0 10px; text-align: left; font-size: 15px; }
+.awrow .chev { flex: none; color: var(--sub); font-size: 20px; }
 .awb-i { font-size: 20px; flex: none; }
 .awb-t { flex: 1; min-width: 0; line-height: 1.3; }
 .awb-t small { display: block; color: var(--sub); font-size: 13px; }
@@ -410,6 +413,9 @@ input[type=text], input[type=search], input[type=password] { width: 100%; font-s
 <header id="top">
   <button id="profBtn" data-act="profiles"><span id="profName">Profile</span> &#9662;</button>
   <div class="tr">
+    <button class="ib" id="awBtn" data-act="awShows" aria-label="Upcoming award shows" hidden>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M8 4h8v5a4 4 0 0 1-8 0z"/><path d="M8 6H5a3 3 0 0 0 3 4M16 6h3a3 3 0 0 1-3 4"/><path d="M12 13v4M8.5 20h7M10 17h4l.5 3h-5z"/></svg>
+    </button>
     <button class="ib" id="refBtn" data-act="refresh" aria-label="Refresh">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>
     </button>
@@ -456,7 +462,7 @@ const MDBLIST_KEY = 'sgd6flad1fkhk0zyer4att5oo';
 const WATCHMODE_KEY = 'wm_O07ECDAPeJGzzNKRCtOLuke3U1AiRROe3Y443P48t7c';
 /* ===================================================================== */
 
-const APP_VERSION = '1.14.1';
+const APP_VERSION = '1.15.0';
 window.APP_VERSION = APP_VERSION;
 const REGION = 'US';
 const IMG = 'https://image.tmdb.org/t/p/';
@@ -505,11 +511,13 @@ function fmtRun(m) { if (!m) return ''; return m >= 60 ? `${Math.floor(m / 60)}h
 function load(k) { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { problem('Reading saved data', e); return null; } }
 let D = load(LS_DATA);
 if (!D || typeof D !== 'object' || !Array.isArray(D.profiles)) D = { profiles: [], active: null, tab: 'shows', lastRefresh: 0 };
-D.settings = Object.assign({ win: 14, tmdbKey: '', omdbKey: '', mdbKey: '', wmKey: '', ghToken: '', newAt: 'top', pg: false, epLine: 'behind', rate: false, awAlerts: false, awDismissed: {}, awSort: 'cat', awView: 'cat' }, D.settings || {});
+/* 1.15.0: award show alerts became a quiet trophy button, so they default to on (switched on once for older phones) */
+D.settings = Object.assign({ win: 14, tmdbKey: '', omdbKey: '', mdbKey: '', wmKey: '', ghToken: '', newAt: 'top', pg: false, epLine: 'behind', rate: false, awAlerts: true, awDismissed: {}, awSort: 'cat', awView: 'cat' }, D.settings || {});
 /* Episode line on TV cards (Settings): 'behind' = S3E7 · 2 behind (default), 'last' = Last watched S3E7, 'next' = Next: S3E8 */
 const EP_LINE = [['behind', 'Behind'], ['last', 'Last watched'], ['next', 'Next up']];
 if (!EP_LINE.some(([v]) => v === D.settings.epLine)) D.settings.epLine = 'behind';
 // 1.8.6: Behind is the default again (1.8.0–1.8.5 defaulted to Last watched)
+if (D.settings.awVer !== 2) { D.settings.awAlerts = true; D.settings.awVer = 2; }
 if (D.settings.epLineVer !== 2) { D.settings.epLine = 'behind'; D.settings.epLineVer = 2; }
 /* What each list's cards show (Settings → List view). Third value = default. */
 const VIEW_OPTS = {
@@ -1139,6 +1147,7 @@ function render() {
   document.querySelectorAll('#tabs [data-tab]').forEach(b => b.classList.toggle('on', b.dataset.tab === D.tab));
   const nNew = p.movies.filter(m => m.newly && !m.newly.viewed && !m.seen).length;
   const dot = $('#movDot'); dot.hidden = !nNew || D.tab === 'movies'; dot.textContent = nNew;
+  $('#awBtn').hidden = !activeCeremonies().length;
   if (D.tab === 'movies') renderMovies(); else renderShows();
   for (const pg of pageStack) if (pg.live) pg.render();
 }
@@ -1154,7 +1163,7 @@ function renderShows() {
   const sec = new Map(act.map(s => [s.id, showState(s).section]));
   const w = act.filter(s => sec.get(s.id) === 'watching'), u = act.filter(s => sec.get(s.id) !== 'watching');
   const nArch = p.shows.length - act.length;
-  let h = keyBanner() + awardBanners() + `<div class="ph"><h1>Shows</h1><button class="pill" data-act="archive">Archive${nArch ? ' (' + nArch + ')' : ''}</button></div>`;
+  let h = keyBanner() + `<div class="ph"><h1>Shows</h1><button class="pill" data-act="archive">Archive${nArch ? ' (' + nArch + ')' : ''}</button></div>`;
   if (!act.length) h += `<div class="empty"><b>No shows yet</b>Tap + at the top to search for a show.</div>`;
   else {
     h += `<div class="sec">Watching · ${w.length}</div>` + (w.length ? listHtml('tv', w, s => showCard(s)) : `<p class="sec-empty">Nothing new to watch right now.</p>`);
@@ -1170,7 +1179,7 @@ function renderMovies() {
   const sec = new Map(act.map(m => [m.id, movieState(m).sec]));
   const groups = [['new', 'Newly Streaming'], ['now', 'Streaming Now'], ['not', 'Not Streaming Yet']];
   const nSeen = p.movies.length - act.length;
-  let h = keyBanner() + awardBanners() + `<div class="ph"><h1>Movies</h1><button class="pill" data-act="seenList">Seen${nSeen ? ' (' + nSeen + ')' : ''}</button></div>`;
+  let h = keyBanner() + `<div class="ph"><h1>Movies</h1><button class="pill" data-act="seenList">Seen${nSeen ? ' (' + nSeen + ')' : ''}</button></div>`;
   if (!act.length) h += `<div class="empty"><b>No movies yet</b>Tap + at the top to search for a movie or stand-up special.</div>`;
   for (const [k, label] of groups) {
     const items = act.filter(m => sec.get(m.id) === k);
@@ -2009,8 +2018,8 @@ function settingsHtml() {
   <p class="note">When you tap Seen, asks for your rating (0–5 stars, half stars too). Your rating shows on the movie's details page and in the Seen list; tap it there to change it.</p>
   <h3>Award show alerts</h3>
   <div class="seg">${[[true, 'Alerts on'], [false, 'Off']].map(([v, l]) => `<button class="${!!D.settings.awAlerts === v ? 'on' : ''}" data-act="awSet" data-v="${v ? 1 : 0}">${l}</button>`).join('')}</div>
-  <p class="note">From the day nominees are announced until the ceremony, a banner on your lists shows the Oscars, Emmys, Golden Globes, BAFTAs, Actor Awards (SAG), Critics' Choice and Spirit Awards nominees, so you can add them in one go.</p>
-  ${D.settings.awAlerts && activeCeremonies().length ? `<div class="group">${activeCeremonies().map(c => `<button class="gi" data-act="awOpen" data-id="${esc(c.id)}"><span class="gl">${esc(cerName(c))}${c.date ? ' · ' + fmtDate(c.date, false) : ''}<small>${Object.keys(c.works).length} nominated title${Object.keys(c.works).length === 1 ? '' : 's'}${D.settings.awDismissed[c.id] ? ' · alert dismissed' : ''}</small></span><span class="chev">›</span></button>`).join('')}</div>` : ''}
+  <p class="note">From the day nominees are announced until the ceremony, a trophy button appears at the top, left of refresh. It lists the Oscars, Emmys, Golden Globes, BAFTAs, Actor Awards (SAG), Critics' Choice and Spirit Awards with nominees out, so you can see them and add them in one go.</p>
+  ${D.settings.awAlerts && activeCeremonies().length ? `<div class="group">${activeCeremonies().map(c => `<button class="gi" data-act="awOpen" data-id="${esc(c.id)}"><span class="gl">${esc(cerName(c))}${c.date ? ' · ' + fmtDate(c.date, false) : ''}<small>${Object.keys(c.works).length} nominated title${Object.keys(c.works).length === 1 ? '' : 's'}</small></span><span class="chev">›</span></button>`).join('')}</div>` : ''}
   <h3>API keys</h3><div class="group pad">
     <label class="fld">TMDB key<input type="text" id="kT" value="${esc(D.settings.tmdbKey)}" placeholder="${builtT ? 'Using the built-in key' : 'Not set'}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></label>
     <label class="fld">OMDb key<input type="text" id="kO" value="${esc(D.settings.omdbKey)}" placeholder="${builtO ? 'Using the built-in key' : 'Not set'}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></label>
@@ -2283,12 +2292,14 @@ function activeCeremonies() {
   const t = today(), order = k => AWARD_SEASON.findIndex(s => s.key === k);
   return (AWS.cers || []).filter(c => cerEnd(c) >= t).sort((a, b) => cerEnd(a).localeCompare(cerEnd(b)) || order(a.key) - order(b.key));
 }
-function awardBanners() {
-  return activeCeremonies().filter(c => !D.settings.awDismissed[c.id]).map(c => {
-    const n = Object.keys(c.works).length, p = prof(), have = Object.values(c.works).filter(w => { const i = w.tmdb ? { media_type: w.tmdb[0], id: w.tmdb[1] } : AWP[nkey(w)]; return i && i.id && (i.media_type === 'tv' ? p.shows : p.movies).some(x => x.id === i.id); }).length;
-    return `<div class="banner awb"><span class="awb-i">🏆</span><span class="awb-t"><b>${esc(cerName(c))}</b> ${c.date ? fmtDate(c.date, false) : esc(String(c.year))}<small>${n} nominated title${n === 1 ? '' : 's'}${have ? ` · ${have} in your lists` : ''}</small></span>
-      <button data-act="awOpen" data-id="${esc(c.id)}">Nominees</button><button class="awb-x" data-act="awDismiss" data-id="${esc(c.id)}" aria-label="Dismiss">✕</button></div>`;
-  }).join('');
+/* The trophy button's pop-up: every upcoming award show with nominees out; tap one for its nominees */
+function awardShowsSheet() {
+  const list = activeCeremonies(), p = prof();
+  if (!list.length) { toast('No award show nominees out right now'); return; }
+  showSheet(`<h2>Upcoming award shows</h2>` + list.map(c => {
+    const n = Object.keys(c.works).length, have = Object.values(c.works).filter(w => { const i = w.tmdb ? { media_type: w.tmdb[0], id: w.tmdb[1] } : AWP[nkey(w)]; return i && i.id && (i.media_type === 'tv' ? p.shows : p.movies).some(x => x.id === i.id); }).length;
+    return `<button class="awrow" data-act="awOpen" data-id="${esc(c.id)}"><span class="awb-i">🏆</span><span class="awb-t"><b>${esc(cerName(c))}</b> ${c.date ? fmtDate(c.date, false) : esc(String(c.year))}<small>${n} nominated title${n === 1 ? '' : 's'}${have ? ` · ${have} in your lists` : ''}</small></span><span class="chev">›</span></button>`;
+  }).join('') + `<p class="note" style="margin:10px 2px 0">Nominees from each ceremony's Wikipedia page, until the show airs. Turn this off in Settings → Award show alerts.</p>`);
 }
 /* Nominees page: biggest categories first, then most nominations; tick titles and add them in one go */
 const AWP = {}; // TMDB lookups for nominee rows, memory only
@@ -2390,7 +2401,7 @@ function openNominees(id) {
       }).join('')}</div>`}
       <div style="height:${st.pick.size ? 96 : 24}px"></div>
       ${st.pick.size ? `<div class="nbar"><button class="btn" data-act="awAdd">Add ${st.pick.size} to my lists</button></div>` : ''}`;
-  }, { live: true, right: () => `<button data-act="awDismiss" data-id="${esc(c.id)}">${D.settings.awDismissed[c.id] ? '' : 'Dismiss'}</button>`, after: p => { p.state = st; p.cer = c; p.works = works; } });
+  }, { live: true, right: closeAllBtn, after: p => { p.state = st; p.cer = c; p.works = works; } });
   // fill in posters and streaming as lookups come back (redrawn at most every half second)
   let redraw = null;
   const soon = () => { if (!redraw) redraw = setTimeout(() => { redraw = null; if (pageStack.includes(pg)) pg.render(); }, 500); };
@@ -2574,13 +2585,8 @@ const ACT = {
     if (D.settings.rate && validRating(m.rating) === null) openRate(m.id, () => setTimeout(undo, 300)); else undo();
   },
   rateOpen(b) { openRate(b.dataset.id); },
-  awOpen(b) { openNominees(b.dataset.id); },
-  awDismiss(b) {
-    const id = b.dataset.id; if (!id) return;
-    D.settings.awDismissed[id] = true; save(); render(); rerenderSettings();
-    if (pageStack.length && pageStack[pageStack.length - 1].cer) closePage();
-    toast('Alert dismissed. Settings → Award show alerts still has the nominees.');
-  },
+  awShows() { awardShowsSheet(); },
+  awOpen(b) { if (b.closest('.sheet-wrap')) closeSheet(); openNominees(b.dataset.id); },
   awPick(b) { const pg = pageStack[pageStack.length - 1], w = b.dataset.w; if (pg.state.pick.has(w)) pg.state.pick.delete(w); else pg.state.pick.add(w); pg.render(); },
   awSelAll() {
     const pg = pageStack[pageStack.length - 1], st = pg.state, p = prof();
