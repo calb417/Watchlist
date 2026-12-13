@@ -462,7 +462,7 @@ const MDBLIST_KEY = 'sgd6flad1fkhk0zyer4att5oo';
 const WATCHMODE_KEY = 'wm_O07ECDAPeJGzzNKRCtOLuke3U1AiRROe3Y443P48t7c';
 /* ===================================================================== */
 
-const APP_VERSION = '1.15.0';
+const APP_VERSION = '1.15.1';
 window.APP_VERSION = APP_VERSION;
 const REGION = 'US';
 const IMG = 'https://image.tmdb.org/t/p/';
@@ -2343,7 +2343,7 @@ function openNominees(id) {
   const c = (AWS && AWS.cers || []).find(x => x.id === id); if (!c) return;
   const st = { pick: new Set(), filter: 'all' };
   if (!AW_SORTS.some(([v]) => v === D.settings.awSort)) D.settings.awSort = 'cat';
-  if (!AW_VIEWS.some(([v]) => v === D.settings.awView)) D.settings.awView = 'cat';
+  D.settings.awView = 'cat'; // always opens By category; By title lasts for this visit only
   const works = Object.entries(c.works).map(([wid, w]) => Object.assign({ wid }, w, { raw: w.noms, best: Math.min(...w.noms.map(catRank)), noms: w.noms.slice().sort((a, b) => catRank(a) - catRank(b) || a.localeCompare(b)) }))
     .sort((a, b) => a.best - b.best || b.noms.length - a.noms.length || a.title.localeCompare(b.title));
   const pg = openPage(cerName(c) + ' nominees', () => {
