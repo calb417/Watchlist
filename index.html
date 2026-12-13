@@ -319,6 +319,21 @@ body.welcome { padding-top: 0; }
 .aw-selall { margin: 2px 16px 4px; padding: 6px 0; text-align: left; }
 .nbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 5; padding: 18px 14px calc(12px + env(safe-area-inset-bottom)); background: linear-gradient(rgba(0,0,0,0), var(--bg) 35%); }
 .awsort { margin: 2px 16px 6px; }
+.ncat { padding: 0 14px; }
+.ncat h4 { margin: 18px 2px 10px; font-size: 15.5px; line-height: 1.3; color: #c99700; }
+.ngrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px 10px; }
+.ncard { border: 0; background: none; padding: 0; text-align: left; color: var(--text); display: flex; flex-direction: column; min-width: 0; }
+.ncimg { position: relative; display: block; width: 100%; aspect-ratio: 2 / 3; border-radius: 10px; overflow: hidden; background: var(--chip); margin-bottom: 6px; }
+.ncimg img, .ncimg .poster { width: 100%; height: 100%; object-fit: cover; border-radius: 0; display: grid; place-items: center; }
+.ncard.on .ncimg { box-shadow: inset 0 0 0 3px var(--accent); }
+.ncard.on .ncimg img { opacity: .85; }
+.ncard b { font-size: 13.5px; line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.ncard small { font-size: 12px; line-height: 1.25; color: var(--sub); margin-top: 2px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.ncb { position: absolute; top: 6px; right: 6px; width: 26px; height: 26px; border-radius: 50%; background: var(--accent); color: #fff; font-weight: 800; font-size: 14px; display: grid; place-items: center; box-shadow: 0 1px 4px rgba(0,0,0,.4); }
+.ncb.have { background: var(--good); }
+.nci { position: absolute; bottom: 6px; right: 6px; width: 26px; height: 26px; border-radius: 50%; background: rgba(0,0,0,.6); color: #fff; font: italic 700 15px Georgia, serif; display: grid; place-items: center; }
+.ncard.have { opacity: .75; }
+.ncard.miss { opacity: .45; }
 .awsort button { font-size: 13.5px; padding-left: 4px; padding-right: 4px; }
 .sheet .opt { display: flex; align-items: center; justify-content: space-between; width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--line); background: none; padding: 14px 4px; font-size: 16px; }
 .sheet .opt small { color: var(--sub); }
@@ -441,7 +456,7 @@ const MDBLIST_KEY = 'sgd6flad1fkhk0zyer4att5oo';
 const WATCHMODE_KEY = 'wm_O07ECDAPeJGzzNKRCtOLuke3U1AiRROe3Y443P48t7c';
 /* ===================================================================== */
 
-const APP_VERSION = '1.13.2';
+const APP_VERSION = '1.14.0';
 window.APP_VERSION = APP_VERSION;
 const REGION = 'US';
 const IMG = 'https://image.tmdb.org/t/p/';
@@ -490,7 +505,7 @@ function fmtRun(m) { if (!m) return ''; return m >= 60 ? `${Math.floor(m / 60)}h
 function load(k) { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { problem('Reading saved data', e); return null; } }
 let D = load(LS_DATA);
 if (!D || typeof D !== 'object' || !Array.isArray(D.profiles)) D = { profiles: [], active: null, tab: 'shows', lastRefresh: 0 };
-D.settings = Object.assign({ win: 14, tmdbKey: '', omdbKey: '', mdbKey: '', wmKey: '', ghToken: '', newAt: 'top', pg: false, epLine: 'behind', rate: false, awAlerts: false, awDismissed: {}, awSort: 'cat' }, D.settings || {});
+D.settings = Object.assign({ win: 14, tmdbKey: '', omdbKey: '', mdbKey: '', wmKey: '', ghToken: '', newAt: 'top', pg: false, epLine: 'behind', rate: false, awAlerts: false, awDismissed: {}, awSort: 'cat', awView: 'cat' }, D.settings || {});
 /* Episode line on TV cards (Settings): 'behind' = S3E7 · 2 behind (default), 'last' = Last watched S3E7, 'next' = Next: S3E8 */
 const EP_LINE = [['behind', 'Behind'], ['last', 'Last watched'], ['next', 'Next up']];
 if (!EP_LINE.some(([v]) => v === D.settings.epLine)) D.settings.epLine = 'behind';
@@ -2272,11 +2287,20 @@ async function nomineeInfo(w, year) {
   return (AWP[k] = r || { missing: true });
 }
 const AW_SORTS = [['cat', 'Biggest awards'], ['noms', 'Most nominations'], ['stream', 'Streaming now']];
+const AW_VIEWS = [['cat', 'By category'], ['title', 'By title']];
+const AWPH = {}; // nominee headshots by name (TMDB person search), memory only
+const leadName = who => String(who || '').split(/\s+and\s+|,\s*|\s+&\s+/)[0].trim();
+async function personPhoto(name) {
+  if (!name || name in AWPH) return; AWPH[name] = null;
+  try { const j = await tmdb('/search/person', { query: name, include_adult: 'false' }); const r = (j.results || [])[0]; AWPH[name] = (r && r.profile_path) || null; }
+  catch (e) { if (e && e.fatal) throw e; }
+}
 function openNominees(id) {
   const c = (AWS && AWS.cers || []).find(x => x.id === id); if (!c) return;
   const st = { pick: new Set(), filter: 'all' };
   if (!AW_SORTS.some(([v]) => v === D.settings.awSort)) D.settings.awSort = 'cat';
-  const works = Object.entries(c.works).map(([wid, w]) => Object.assign({ wid }, w, { best: Math.min(...w.noms.map(catRank)), noms: w.noms.slice().sort((a, b) => catRank(a) - catRank(b) || a.localeCompare(b)) }))
+  if (!AW_VIEWS.some(([v]) => v === D.settings.awView)) D.settings.awView = 'cat';
+  const works = Object.entries(c.works).map(([wid, w]) => Object.assign({ wid }, w, { raw: w.noms, best: Math.min(...w.noms.map(catRank)), noms: w.noms.slice().sort((a, b) => catRank(a) - catRank(b) || a.localeCompare(b)) }))
     .sort((a, b) => a.best - b.best || b.noms.length - a.noms.length || a.title.localeCompare(b.title));
   const pg = openPage(cerName(c) + ' nominees', () => {
     const p = prof(), info = w => AWP[nkey(w)];
@@ -2287,27 +2311,60 @@ function openNominees(id) {
     const sorter = { cat: byCat, noms: (a, b) => b.noms.length - a.noms.length || byCat(a, b), stream: (a, b) => streams(b) - streams(a) || byCat(a, b) }[D.settings.awSort];
     const ordered = works.slice().sort(sorter); st.ordered = ordered;
     const shown = ordered.filter(w => st.filter === 'all' || kindOf(w) === st.filter);
+    const byCategory = D.settings.awView === 'cat';
+    // By category: like the award show's own nominations page, a heading per category and a grid of cards
+    const card = ({ w, who }) => {
+      const i = info(w), have = inList(w), miss = i && i.missing, picked = st.pick.has(w.wid), kind = kindOf(w);
+      const title = i && !miss ? (i.title || i.name) : w.title, photo = who ? AWPH[leadName(who)] : null;
+      const img = photo ? `<img src="${IMG}w185${esc(photo)}" alt="" loading="lazy">` : posterHtml(i && i.poster_path, title, 'w185');
+      const sub = who ? title : i && i.stream && i.stream.length ? 'On ' + i.stream[0] : kind === 'tv' ? 'TV series' : '';
+      const pick = !have && i && !miss ? ` data-act="awPick" data-w="${esc(w.wid)}"` : '';
+      return `<button class="ncard${have ? ' have' : ''}${picked ? ' on' : ''}${miss ? ' miss' : ''}"${pick}><span class="ncimg">${img}` +
+        (have ? '<span class="ncb have">✓</span>' : picked ? '<span class="ncb">✓</span>' : '') +
+        (i && !miss ? `<span class="nci" data-act="resInfo" data-type="${kind}" data-id="${i.id}" aria-label="Details">i</span>` : '') +
+        `</span><b>${esc(who || title)}</b><small>${esc(sub)}${have ? (sub ? ' · ' : '') + 'In your list' : ''}</small></button>`;
+    };
+    let catsHtml = '';
+    if (byCategory) {
+      const cats = new Map(); let n = 0;
+      for (const w of Object.keys(c.works).map(k => works.find(x => x.wid === k))) for (const nom of w.raw) { // page order
+        const m = nom.match(/^(.*?)(?: \(([^()]*)\))?$/), cat = m[1], who = m[2] || '';
+        if (!cats.has(cat)) cats.set(cat, { cat, rank: catRank(cat), first: n++, items: [] });
+        cats.get(cat).items.push({ w, who });
+      }
+      // film categories first, then TV (as the award shows list them); biggest categories first within each
+      const isTv = g => g.items.every(x => kindOf(x.w) === 'tv') || /television|series|\btv\b/i.test(g.cat);
+      const groups = [...cats.values()].sort((a, b) => isTv(a) - isTv(b) || a.rank - b.rank || a.first - b.first)
+        .map(g => Object.assign({}, g, { items: g.items.filter(x => st.filter === 'all' || kindOf(x.w) === st.filter) })).filter(g => g.items.length);
+      const seen = new Set(); st.ordered = []; // add order = first appearance, biggest categories first
+      for (const g of groups) for (const x of g.items) if (!seen.has(x.w.wid)) { seen.add(x.w.wid); st.ordered.push(x.w); }
+      catsHtml = groups.map(g => `<div class="ncat"><h4>${esc(g.cat)}</h4><div class="ngrid">${g.items.map(card).join('')}</div></div>`).join('');
+    }
     const hasTv = works.some(w => kindOf(w) === 'tv'), hasMv = works.some(w => kindOf(w) === 'movie');
     const addable = shown.filter(w => !inList(w) && info(w) && !info(w).missing);
-    return `<p class="note" style="margin:12px 18px 6px">${c.date ? 'Ceremony ' + fmtDate(c.date, true) + '. ' : ''}${works.length} nominated titles. Tick the ones you want and tap Add; they go into your lists in this order.</p>
-      <div class="seg awsort">${AW_SORTS.map(([v, l]) => `<button class="${D.settings.awSort === v ? 'on' : ''}" data-act="awSort" data-v="${v}">${l}</button>`).join('')}</div>
+    return `<p class="note" style="margin:12px 18px 6px">${c.date ? 'Ceremony ' + fmtDate(c.date, true) + '. ' : ''}${works.length} nominated titles. ${byCategory ? 'Tap a card to tick it, ⓘ for details' : 'Tick the ones you want'}, then tap Add; they go into your lists in the order shown.</p>
+      <div class="seg awsort">${AW_VIEWS.map(([v, l]) => `<button class="${D.settings.awView === v ? 'on' : ''}" data-act="awView" data-v="${v}">${l}</button>`).join('')}</div>
+      ${byCategory ? '' : `<div class="seg awsort">${AW_SORTS.map(([v, l]) => `<button class="${D.settings.awSort === v ? 'on' : ''}" data-act="awSort" data-v="${v}">${l}</button>`).join('')}</div>`}
       ${hasTv && hasMv ? `<div class="chips pchips">${[['all', 'All'], ['movie', 'Movies'], ['tv', 'Shows']].map(([v, l]) => `<button class="${st.filter === v ? 'on' : ''}" data-act="awFilter" data-v="${v}">${l}</button>`).join('')}</div>` : ''}
       ${addable.length ? `<button class="linkb aw-selall" data-act="awSelAll">${addable.every(w => st.pick.has(w.wid)) ? 'Clear selection' : `Select all ${addable.length} not in your lists`}</button>` : ''}
-      <div class="nlist">${shown.map(w => {
+      ${byCategory ? catsHtml : `<div class="nlist">${shown.map(w => {
         const i = info(w), have = inList(w), title = i && !i.missing ? (i.title || i.name) : w.title, kind = kindOf(w);
         const yr = i && !i.missing ? ((i.release_date || i.first_air_date || '').slice(0, 4)) : '';
         return `<div class="nrow${have ? ' have' : ''}">${have ? '<span class="nck on dis">✓</span>' : i && i.missing ? '<span class="nck dis"></span>' : `<button class="nck${st.pick.has(w.wid) ? ' on' : ''}" data-act="awPick" data-w="${esc(w.wid)}" aria-label="Select">${st.pick.has(w.wid) ? '✓' : ''}</button>`}
           <span class="npost"${i && !i.missing ? ` data-act="resInfo" data-type="${kind}" data-id="${i.id}"` : ''}>${posterHtml(i && i.poster_path, title, 'w92')}</span>
           <div class="ninfo"><b>${esc(title)}</b><small>${kind ? `<span class="tp">${kind === 'tv' ? 'TV' : 'MOVIE'}</span>` : ''}${esc(yr)}${i && i.stream && i.stream.length ? ' · On ' + esc(i.stream[0]) : ''}${have ? ' · ✓ In your list' : ''}${i && i.missing ? ' · not found on TMDB' : ''}</small>
           <div class="nnoms"><em>${w.noms.length} nomination${w.noms.length === 1 ? '' : 's'}</em> ${esc(w.noms.join(' · '))}</div></div></div>`;
-      }).join('')}</div>
+      }).join('')}</div>`}
       <div style="height:${st.pick.size ? 96 : 24}px"></div>
       ${st.pick.size ? `<div class="nbar"><button class="btn" data-act="awAdd">Add ${st.pick.size} to my lists</button></div>` : ''}`;
   }, { live: true, right: () => `<button data-act="awDismiss" data-id="${esc(c.id)}">${D.settings.awDismissed[c.id] ? '' : 'Dismiss'}</button>`, after: p => { p.state = st; p.cer = c; p.works = works; } });
   // fill in posters and streaming as lookups come back (redrawn at most every half second)
   let redraw = null;
   const soon = () => { if (!redraw) redraw = setTimeout(() => { redraw = null; if (pageStack.includes(pg)) pg.render(); }, 500); };
-  pool(works.slice(), 4, async w => { await nomineeInfo(w, c.year); soon(); }, w => `Award nominee "${w.title}"`).then(() => { clearTimeout(redraw); redraw = null; if (pageStack.includes(pg)) pg.render(); });
+  const names = [...new Set(works.flatMap(w => w.raw.map(n => (n.match(/ \(([^()]*)\)$/) || [])[1]).filter(Boolean).map(leadName)))];
+  pool(works.slice(), 4, async w => { await nomineeInfo(w, c.year); soon(); }, w => `Award nominee "${w.title}"`)
+    .then(() => pool(names, 4, async n => { await personPhoto(n); soon(); }, n => `Photo of ${n}`))
+    .then(() => { clearTimeout(redraw); redraw = null; if (pageStack.includes(pg)) pg.render(); });
 }
 async function addNominees(pg) {
   const st = pg.state, chosen = (st.ordered || pg.works).filter(w => st.pick.has(w.wid));
@@ -2498,6 +2555,7 @@ const ACT = {
     if (ok.every(w => st.pick.has(w.wid))) st.pick.clear(); else ok.forEach(w => st.pick.add(w.wid));
     pg.render();
   },
+  awView(b) { D.settings.awView = b.dataset.v; save(); const pg = pageStack[pageStack.length - 1]; pg.render(); pg.scroller.scrollTop = 0; },
   awSort(b) { D.settings.awSort = b.dataset.v; save(); const pg = pageStack[pageStack.length - 1]; pg.render(); pg.scroller.scrollTop = 0; },
   awFilter(b) { const pg = pageStack[pageStack.length - 1]; pg.state.filter = b.dataset.v; pg.render(); },
   awAdd() { const pg = pageStack[pageStack.length - 1]; if (pg && pg.state && pg.state.pick.size) return addNominees(pg); },
