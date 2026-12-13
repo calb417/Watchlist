@@ -297,6 +297,27 @@ body.welcome { padding-top: 0; }
 .aw-l em { font-style: normal; font-weight: 700; color: var(--sub); margin-right: 2px; }
 .aw-l em.w { color: #c99700; }
 .aw-more { margin: 4px 0 6px; padding: 4px 0; }
+.awb { align-items: center; }
+.awb-i { font-size: 20px; flex: none; }
+.awb-t { flex: 1; min-width: 0; line-height: 1.3; }
+.awb-t small { display: block; color: var(--sub); font-size: 13px; }
+.banner .awb-x { background: none; color: var(--sub); padding: 6px 4px 6px 2px; font-size: 16px; }
+.nlist { padding: 0 14px; }
+.nrow { display: flex; gap: 10px; align-items: flex-start; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.nrow.have { opacity: .75; }
+.nck { flex: none; width: 28px; height: 28px; margin-top: 20px; border-radius: 50%; border: 2px solid var(--sub); background: none; color: #fff; font-weight: 800; font-size: 15px; display: grid; place-items: center; padding: 0; }
+.nck.on { background: var(--accent); border-color: var(--accent); }
+.nck.on.dis { background: var(--good); border-color: var(--good); }
+.nck.dis:not(.on) { opacity: .25; }
+.npost { flex: none; }
+.npost .poster { width: 46px; height: 69px; border-radius: 7px; font-size: 17px; }
+.ninfo { flex: 1; min-width: 0; }
+.ninfo b { display: block; font-size: 16px; }
+.ninfo small { display: block; color: var(--sub); font-size: 13px; margin-top: 1px; }
+.nnoms { font-size: 13.5px; line-height: 1.45; margin-top: 4px; }
+.nnoms em { font-style: normal; font-weight: 700; color: #c99700; }
+.aw-selall { margin: 2px 16px 4px; padding: 6px 0; text-align: left; }
+.nbar { position: sticky; bottom: 0; padding: 10px 14px calc(10px + env(safe-area-inset-bottom)); background: linear-gradient(transparent, var(--bg) 30%); }
 .sheet .opt { display: flex; align-items: center; justify-content: space-between; width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--line); background: none; padding: 14px 4px; font-size: 16px; }
 .sheet .opt small { color: var(--sub); }
 
@@ -418,7 +439,7 @@ const MDBLIST_KEY = 'sgd6flad1fkhk0zyer4att5oo';
 const WATCHMODE_KEY = 'wm_O07ECDAPeJGzzNKRCtOLuke3U1AiRROe3Y443P48t7c';
 /* ===================================================================== */
 
-const APP_VERSION = '1.12.1';
+const APP_VERSION = '1.13.0';
 window.APP_VERSION = APP_VERSION;
 const REGION = 'US';
 const IMG = 'https://image.tmdb.org/t/p/';
@@ -467,7 +488,7 @@ function fmtRun(m) { if (!m) return ''; return m >= 60 ? `${Math.floor(m / 60)}h
 function load(k) { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { problem('Reading saved data', e); return null; } }
 let D = load(LS_DATA);
 if (!D || typeof D !== 'object' || !Array.isArray(D.profiles)) D = { profiles: [], active: null, tab: 'shows', lastRefresh: 0 };
-D.settings = Object.assign({ win: 14, tmdbKey: '', omdbKey: '', mdbKey: '', wmKey: '', ghToken: '', newAt: 'top', pg: false, epLine: 'behind', rate: false }, D.settings || {});
+D.settings = Object.assign({ win: 14, tmdbKey: '', omdbKey: '', mdbKey: '', wmKey: '', ghToken: '', newAt: 'top', pg: false, epLine: 'behind', rate: false, awAlerts: false, awDismissed: {} }, D.settings || {});
 /* Episode line on TV cards (Settings): 'behind' = S3E7 · 2 behind (default), 'last' = Last watched S3E7, 'next' = Next: S3E8 */
 const EP_LINE = [['behind', 'Behind'], ['last', 'Last watched'], ['next', 'Next up']];
 if (!EP_LINE.some(([v]) => v === D.settings.epLine)) D.settings.epLine = 'behind';
@@ -892,6 +913,7 @@ async function refresh(opts = {}) {
   if (refreshing) { queued = { force: force || !!(queued && queued.force) }; return; }
   if (!tmdbKey()) { if (force) toast('Add the TMDB key first (Settings → API keys)'); return; }
   refreshing = true; $('#refBtn').classList.add('spin');
+  checkAwardShows(force);
   let ok = true;
   try {
     if (p.sync && ghToken()) { try { await syncProfile(p); } catch (e) { problem('Sync', e); } }
@@ -1115,7 +1137,7 @@ function renderShows() {
   const sec = new Map(act.map(s => [s.id, showState(s).section]));
   const w = act.filter(s => sec.get(s.id) === 'watching'), u = act.filter(s => sec.get(s.id) !== 'watching');
   const nArch = p.shows.length - act.length;
-  let h = keyBanner() + `<div class="ph"><h1>Shows</h1><button class="pill" data-act="archive">Archive${nArch ? ' (' + nArch + ')' : ''}</button></div>`;
+  let h = keyBanner() + awardBanners() + `<div class="ph"><h1>Shows</h1><button class="pill" data-act="archive">Archive${nArch ? ' (' + nArch + ')' : ''}</button></div>`;
   if (!act.length) h += `<div class="empty"><b>No shows yet</b>Tap + at the top to search for a show.</div>`;
   else {
     h += `<div class="sec">Watching · ${w.length}</div>` + (w.length ? listHtml('tv', w, s => showCard(s)) : `<p class="sec-empty">Nothing new to watch right now.</p>`);
@@ -1131,7 +1153,7 @@ function renderMovies() {
   const sec = new Map(act.map(m => [m.id, movieState(m).sec]));
   const groups = [['new', 'Newly Streaming'], ['now', 'Streaming Now'], ['not', 'Not Streaming Yet']];
   const nSeen = p.movies.length - act.length;
-  let h = keyBanner() + `<div class="ph"><h1>Movies</h1><button class="pill" data-act="seenList">Seen${nSeen ? ' (' + nSeen + ')' : ''}</button></div>`;
+  let h = keyBanner() + awardBanners() + `<div class="ph"><h1>Movies</h1><button class="pill" data-act="seenList">Seen${nSeen ? ' (' + nSeen + ')' : ''}</button></div>`;
   if (!act.length) h += `<div class="empty"><b>No movies yet</b>Tap + at the top to search for a movie or stand-up special.</div>`;
   for (const [k, label] of groups) {
     const items = act.filter(m => sec.get(m.id) === k);
@@ -1935,6 +1957,10 @@ function settingsHtml() {
   <h3>Movie ratings</h3>
   <div class="seg">${[[true, 'Rate movies'], [false, 'Off']].map(([v, l]) => `<button class="${!!D.settings.rate === v ? 'on' : ''}" data-act="rateSet" data-v="${v ? 1 : 0}">${l}</button>`).join('')}</div>
   <p class="note">When you tap Seen, asks for your rating (0–5 stars, half stars too). Your rating shows on the movie's details page and in the Seen list; tap it there to change it.</p>
+  <h3>Award show alerts</h3>
+  <div class="seg">${[[true, 'Alerts on'], [false, 'Off']].map(([v, l]) => `<button class="${!!D.settings.awAlerts === v ? 'on' : ''}" data-act="awSet" data-v="${v ? 1 : 0}">${l}</button>`).join('')}</div>
+  <p class="note">From the day nominees are announced until the ceremony, a banner on your lists shows the Oscars, Emmys, Golden Globes, BAFTAs, Actor Awards (SAG), Critics' Choice and Spirit Awards nominees, so you can add them in one go.</p>
+  ${D.settings.awAlerts && activeCeremonies().length ? `<div class="group">${activeCeremonies().map(c => `<button class="gi" data-act="awOpen" data-id="${esc(c.id)}"><span class="gl">${esc(cerName(c))}${c.date ? ' · ' + fmtDate(c.date, false) : ''}<small>${Object.keys(c.works).length} nominated title${Object.keys(c.works).length === 1 ? '' : 's'}${D.settings.awDismissed[c.id] ? ' · alert dismissed' : ''}</small></span><span class="chev">›</span></button>`).join('')}</div>` : ''}
   <h3>API keys</h3><div class="group pad">
     <label class="fld">TMDB key<input type="text" id="kT" value="${esc(D.settings.tmdbKey)}" placeholder="${builtT ? 'Using the built-in key' : 'Not set'}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></label>
     <label class="fld">OMDb key<input type="text" id="kO" value="${esc(D.settings.omdbKey)}" placeholder="${builtO ? 'Using the built-in key' : 'Not set'}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></label>
@@ -1960,7 +1986,7 @@ function settingsHtml() {
     <p>This app uses the TMDB API but is not endorsed or certified by TMDB.</p>
     <p>Streaming availability provided by JustWatch.</p>
     <p>Ratings via OMDb and MDBList.</p>
-    <p>Awards from Wikidata and OMDb.</p>
+    <p>Awards and award show nominees from Wikidata and OMDb.</p>
     ${wmKey() ? '<p>Rent and buy prices from Watchmode.</p>' : ''}
     <p>Watchlist v${APP_VERSION}</p>
   </div>`;
@@ -2068,6 +2094,143 @@ function setRating(id, v) {
   const m = findMovie(id); if (!m) return;
   m.rating = v; save(); render();
   for (const sh of sheetStack) if (sh.k === 'movie:' + id) paintInfo(sh, sh.k);
+}
+
+/* ---------- award show alerts (Settings → Award show alerts; off by default) ----------
+   From the day nominees are on Wikidata until the ceremony, a banner offers the nominees,
+   with every nomination listed, biggest categories first, and batch add. Dismissed per phone. */
+const ordinal = n => { const s = ['th', 'st', 'nd', 'rd'], v = n % 100; return n + (s[(v - 20) % 10] || s[v] || s[0]); };
+// Ceremony number = year − base (e.g. 2026 − 1928 = 98th Academy Awards). end: used only if Wikidata has no ceremony date.
+const AWARD_SEASON = [
+  { key: 'oscars', name: 'Oscars', base: 1928, labels: n => [`${n} Academy Awards`], end: '03-31' },
+  { key: 'emmys', name: 'Emmys', base: 1948, labels: n => [`${n} Primetime Emmy Awards`], end: '09-30' },
+  { key: 'globes', name: 'Golden Globes', base: 1943, labels: n => [`${n} Golden Globe Awards`], end: '01-20' },
+  { key: 'bafta', name: 'BAFTAs', base: 1947, labels: n => [`${n} British Academy Film Awards`], end: '02-28' },
+  { key: 'sag', name: 'Actor Awards (SAG)', base: 1994, labels: n => [`${n} Actor Awards`, `${n} Screen Actors Guild Awards`], end: '03-10' },
+  { key: 'critics', name: "Critics' Choice Awards", base: 1995, labels: n => [`${n} Critics' Choice Awards`, `${n} Critics\u2019 Choice Awards`], end: '01-31' },
+  { key: 'spirit', name: 'Spirit Awards', base: 1985, labels: n => [`${n} Independent Spirit Awards`, `${n} Film Independent Spirit Awards`], end: '03-10' },
+];
+// Category order inside a ceremony: picture/series, director, lead, supporting, writing, then the rest
+const CAT_RANK = [/best (motion )?picture|best film\b|best feature|outstanding (drama|comedy|limited[^,]*|anthology[^,]*) series|best (television |tv )?(drama |comedy |limited )?series|performance by a cast/i,
+  /direct/i, /supporting/i, /lead|best actor|best actress|actor in a|actress in a|male (lead|performance)|female (lead|performance)/i, /screenplay|writ/i, /animat|international|foreign|documentar/i];
+function catRank(c) { const i = CAT_RANK.findIndex(re => re.test(c)); return i === 2 ? 3 : i === 3 ? 2 : i < 0 ? 9 : i; }
+const LS_AWARDS = 'watchlist.awards.v1';
+let AWS = null; try { AWS = JSON.parse(localStorage.getItem(LS_AWARDS) || 'null'); } catch (e) { AWS = null; }
+let awChecking = false;
+async function checkAwardShows(force) {
+  if (!D.settings.awAlerts || awChecking) return;
+  if (!force && AWS && AWS.at === today()) return;
+  awChecking = true;
+  try {
+    const y = +today().slice(0, 4), names = [];
+    for (const sh of AWARD_SEASON) for (const yr of [y, y + 1]) for (const l of sh.labels(ordinal(yr - sh.base))) names.push([l, sh.key, yr]);
+    const q = `SELECT ?name ?cer ?date ?work ?workLabel ?imdb ?tm ?tt ?awardLabel ?whoLabel WHERE {
+  VALUES ?name { ${names.map(([l]) => JSON.stringify(l) + '@en').join(' ')} }
+  ?cer rdfs:label ?name .
+  OPTIONAL { ?cer wdt:P585 ?date }
+  { ?work p:P1411 ?st . ?st ps:P1411 ?award ; pq:P805 ?cer . OPTIONAL { ?st pq:P2453 ?who } }
+  UNION { ?who p:P1411 ?st . ?st ps:P1411 ?award ; pq:P805 ?cer ; pq:P1686 ?work . }
+  OPTIONAL { ?work wdt:P345 ?imdb } OPTIONAL { ?work wdt:P4947 ?tm } OPTIONAL { ?work wdt:P4983 ?tt }
+  SERVICE wikibase:label { bd:serviceParam wikibase:language "en". }
+} LIMIT 5000`;
+    let r;
+    try { r = await fetch('https://query.wikidata.org/sparql?format=json&query=' + encodeURIComponent(q)); }
+    catch (e) { throw new ApiError("Couldn't reach Wikidata for award show nominees."); }
+    if (!r.ok) throw new ApiError('Wikidata error ' + r.status + ' while checking award shows.');
+    const rows = ((await r.json()).results || {}).bindings || [];
+    const val = (b, k) => b[k] && b[k].value, qid = u => String(u || '').split('/').pop();
+    const cers = new Map();
+    for (const b of rows) {
+      const label = val(b, 'name'), meta = names.find(([l]) => l === label); if (!meta) continue;
+      const imdb = val(b, 'imdb'), tm = val(b, 'tm'), tt = val(b, 'tt');
+      if (!(imdb && /^tt\d+$/.test(imdb)) && !tm && !tt) continue; // only films and shows
+      const id = qid(val(b, 'cer'));
+      const c = cers.get(id) || { id, key: meta[1], year: meta[2], label, date: (val(b, 'date') || '').slice(0, 10) || null, works: {} };
+      const wid = qid(val(b, 'work'));
+      const w = c.works[wid] || (c.works[wid] = { title: val(b, 'workLabel') || '', imdb: imdb || null, tmdb: tm ? ['movie', +tm] : tt ? ['tv', +tt] : null, noms: [] });
+      const award = val(b, 'awardLabel') || ''; if (!award || /^Q\d+$/.test(award)) continue;
+      const cat = award.replace(/^.*?\bAwards?\s+for\s+/i, '').replace(/^.*?\bEmmy Award for\s+/i, '');
+      const who = val(b, 'whoLabel'); const nom = cat + (who && !/^Q\d+$/.test(who) && who !== w.title ? ` (${who})` : '');
+      if (!w.noms.includes(nom)) w.noms.push(nom);
+      cers.set(id, c);
+    }
+    // a person-less nomination is dropped when the same category also names the person
+    for (const c of cers.values()) for (const w of Object.values(c.works))
+      w.noms = w.noms.filter(n => n.includes(' (') || !w.noms.some(o => o !== n && o.startsWith(n + ' (')));
+    AWS = { at: today(), cers: [...cers.values()].filter(c => Object.keys(c.works).length) };
+    try { localStorage.setItem(LS_AWARDS, JSON.stringify(AWS)); } catch (e) { /* full: keep in memory */ }
+    render(); rerenderSettings();
+  } catch (e) { problemOnce('Award show alerts', e); }
+  finally { awChecking = false; }
+}
+const cerEnd = c => c.date || `${c.year}-${(AWARD_SEASON.find(s => s.key === c.key) || {}).end || '12-31'}`;
+const cerName = c => (AWARD_SEASON.find(s => s.key === c.key) || {}).name || c.label;
+function activeCeremonies() {
+  if (!D.settings.awAlerts || !AWS) return [];
+  const t = today(), order = k => AWARD_SEASON.findIndex(s => s.key === k);
+  return (AWS.cers || []).filter(c => cerEnd(c) >= t).sort((a, b) => cerEnd(a).localeCompare(cerEnd(b)) || order(a.key) - order(b.key));
+}
+function awardBanners() {
+  return activeCeremonies().filter(c => !D.settings.awDismissed[c.id]).map(c => {
+    const n = Object.keys(c.works).length, p = prof(), have = Object.values(c.works).filter(w => w.tmdb && (w.tmdb[0] === 'tv' ? p.shows : p.movies).some(x => x.id === w.tmdb[1])).length;
+    return `<div class="banner awb"><span class="awb-i">🏆</span><span class="awb-t"><b>${esc(cerName(c))}</b> ${c.date ? fmtDate(c.date, false) : esc(String(c.year))}<small>${n} nominated title${n === 1 ? '' : 's'}${have ? ` · ${have} in your lists` : ''}</small></span>
+      <button data-act="awOpen" data-id="${esc(c.id)}">Nominees</button><button class="awb-x" data-act="awDismiss" data-id="${esc(c.id)}" aria-label="Dismiss">✕</button></div>`;
+  }).join('');
+}
+/* Nominees page: biggest categories first, then most nominations; tick titles and add them in one go */
+const AWP = {}; // TMDB lookups for nominee rows, memory only
+async function nomineeInfo(w) {
+  const k = w.tmdb ? w.tmdb.join(':') : 'imdb:' + w.imdb;
+  if (AWP[k]) return AWP[k];
+  let r = null;
+  if (w.tmdb) { const d = await tmdb(`/${w.tmdb[0]}/${w.tmdb[1]}`, {}); r = { media_type: w.tmdb[0], id: d.id, title: d.title, name: d.name, poster_path: d.poster_path, release_date: d.release_date, first_air_date: d.first_air_date }; }
+  else if (w.imdb) {
+    const f = await tmdb(`/find/${w.imdb}`, { external_source: 'imdb_id' });
+    const m = (f.movie_results || [])[0], t = (f.tv_results || [])[0], x = m || t;
+    if (x) r = Object.assign({}, x, { media_type: m ? 'movie' : 'tv' });
+  }
+  return (AWP[k] = r || { missing: true });
+}
+function openNominees(id) {
+  const c = (AWS && AWS.cers || []).find(x => x.id === id); if (!c) return;
+  const st = { pick: new Set(), filter: 'all' };
+  const works = Object.entries(c.works).map(([wid, w]) => Object.assign({ wid }, w, { best: Math.min(...w.noms.map(catRank)), noms: w.noms.slice().sort((a, b) => catRank(a) - catRank(b) || a.localeCompare(b)) }))
+    .sort((a, b) => a.best - b.best || b.noms.length - a.noms.length || a.title.localeCompare(b.title));
+  const pg = openPage(cerName(c) + ' nominees', () => {
+    const p = prof(), info = w => AWP[w.tmdb ? w.tmdb.join(':') : 'imdb:' + w.imdb];
+    const kindOf = w => { const i = info(w); return i && i.media_type || (w.tmdb && w.tmdb[0]) || ''; };
+    const inList = w => { const i = info(w); return i && i.id && (i.media_type === 'tv' ? p.shows : p.movies).some(x => x.id === i.id); };
+    const shown = works.filter(w => st.filter === 'all' || kindOf(w) === st.filter);
+    const hasTv = works.some(w => kindOf(w) === 'tv'), hasMv = works.some(w => kindOf(w) === 'movie');
+    const addable = shown.filter(w => !inList(w) && info(w) && !info(w).missing);
+    return `<p class="note" style="margin:12px 18px 6px">${c.date ? 'Ceremony ' + fmtDate(c.date, true) + '. ' : ''}${works.length} nominated titles, biggest categories first. Tick the ones you want and tap Add.</p>
+      ${hasTv && hasMv ? `<div class="chips pchips">${[['all', 'All'], ['movie', 'Movies'], ['tv', 'Shows']].map(([v, l]) => `<button class="${st.filter === v ? 'on' : ''}" data-act="awFilter" data-v="${v}">${l}</button>`).join('')}</div>` : ''}
+      ${addable.length ? `<button class="linkb aw-selall" data-act="awSelAll">${addable.every(w => st.pick.has(w.wid)) ? 'Clear selection' : `Select all ${addable.length} not in your lists`}</button>` : ''}
+      <div class="nlist">${shown.map(w => {
+        const i = info(w), have = inList(w), title = i && !i.missing ? (i.title || i.name) : w.title, kind = kindOf(w);
+        const yr = i && !i.missing ? ((i.release_date || i.first_air_date || '').slice(0, 4)) : '';
+        return `<div class="nrow${have ? ' have' : ''}">${have ? '<span class="nck on dis">✓</span>' : i && i.missing ? '<span class="nck dis"></span>' : `<button class="nck${st.pick.has(w.wid) ? ' on' : ''}" data-act="awPick" data-w="${esc(w.wid)}" aria-label="Select">${st.pick.has(w.wid) ? '✓' : ''}</button>`}
+          <span class="npost"${i && !i.missing ? ` data-act="resInfo" data-type="${kind}" data-id="${i.id}"` : ''}>${posterHtml(i && i.poster_path, title, 'w92')}</span>
+          <div class="ninfo"><b>${esc(title)}</b><small>${kind ? `<span class="tp">${kind === 'tv' ? 'TV' : 'MOVIE'}</span>` : ''}${esc(yr)}${have ? ' · ✓ In your list' : ''}${i && i.missing ? ' · not found on TMDB' : ''}</small>
+          <div class="nnoms"><em>${w.noms.length} nomination${w.noms.length === 1 ? '' : 's'}</em> ${esc(w.noms.join(' · '))}</div></div></div>`;
+      }).join('')}</div>
+      <div style="height:84px"></div>
+      <div class="nbar"><button class="btn" data-act="awAdd"${st.pick.size ? '' : ' disabled'}>${st.pick.size ? `Add ${st.pick.size} to my lists` : 'Tick titles to add'}</button></div>`;
+  }, { live: true, right: () => `<button data-act="awDismiss" data-id="${esc(c.id)}">${D.settings.awDismissed[c.id] ? '' : 'Dismiss'}</button>`, after: p => { p.state = st; p.cer = c; p.works = works; } });
+  pool(works.slice(), 4, async w => { await nomineeInfo(w); }, w => `Award nominee "${w.title}"`).then(() => { if (pageStack.includes(pg)) pg.render(); });
+}
+async function addNominees(pg) {
+  const st = pg.state, chosen = pg.works.filter(w => st.pick.has(w.wid));
+  const items = [];
+  for (const w of chosen) {
+    const i = AWP[w.tmdb ? w.tmdb.join(':') : 'imdb:' + w.imdb]; if (!i || i.missing) continue;
+    const it = addItem(i); if (it) items.push([it, i.media_type === 'tv']); // shows come in as Not started
+  }
+  st.pick.clear(); save(); render(); pg.render();
+  if (!items.length) { toast('Already in your lists'); return; }
+  const nt = items.filter(x => x[1]).length, nm = items.length - nt;
+  toast(`Added ${[nm ? nm + ' movie' + (nm > 1 ? 's' : '') : '', nt ? nt + ' show' + (nt > 1 ? 's' : '') : ''].filter(Boolean).join(' and ')}`);
+  await pool(items, 3, ([it, tv]) => loadNew(it, tv), ([it]) => `Adding "${it.title}"`);
 }
 
 /* ---------- profiles, backup ---------- */
@@ -2230,6 +2393,23 @@ const ACT = {
     if (D.settings.rate && validRating(m.rating) === null) openRate(m.id, () => setTimeout(undo, 300)); else undo();
   },
   rateOpen(b) { openRate(b.dataset.id); },
+  awOpen(b) { openNominees(b.dataset.id); },
+  awDismiss(b) {
+    const id = b.dataset.id; if (!id) return;
+    D.settings.awDismissed[id] = true; save(); render(); rerenderSettings();
+    if (pageStack.length && pageStack[pageStack.length - 1].cer) closePage();
+    toast('Alert dismissed. Settings → Award show alerts still has the nominees.');
+  },
+  awPick(b) { const pg = pageStack[pageStack.length - 1], w = b.dataset.w; if (pg.state.pick.has(w)) pg.state.pick.delete(w); else pg.state.pick.add(w); pg.render(); },
+  awSelAll() {
+    const pg = pageStack[pageStack.length - 1], st = pg.state, p = prof();
+    const ok = pg.works.filter(w => { const i = AWP[w.tmdb ? w.tmdb.join(':') : 'imdb:' + w.imdb]; return i && !i.missing && (st.filter === 'all' || i.media_type === st.filter) && !(i.media_type === 'tv' ? p.shows : p.movies).some(x => x.id === i.id); });
+    if (ok.every(w => st.pick.has(w.wid))) st.pick.clear(); else ok.forEach(w => st.pick.add(w.wid));
+    pg.render();
+  },
+  awFilter(b) { const pg = pageStack[pageStack.length - 1]; pg.state.filter = b.dataset.v; pg.render(); },
+  awAdd() { const pg = pageStack[pageStack.length - 1]; if (pg && pg.state && pg.state.pick.size) return addNominees(pg); },
+  awSet(b) { D.settings.awAlerts = b.dataset.v === '1'; save(); render(); rerenderSettings(); if (D.settings.awAlerts) checkAwardShows(true); },
   awAll(b) { const sh = sheetOf(b), d = sh && MI[sh.k]; if (!d) return; d._awAll = !d._awAll; paintInfo(sh, sh.k); },
   rateZero(b) { const sh = sheetOf(b); if (sh && sh.setVal) sh.setVal(0); },
   rateSave(b) { const sh = sheetOf(b); if (!sh || !sh.rate) return; const v = sh.rate.get(); if (v === null) return; const id = sh.rate.id; closeSheet(); setRating(id, v); toast(`Rated ${ratingWords(v).toLowerCase()}`); },
