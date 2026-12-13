@@ -456,7 +456,7 @@ const MDBLIST_KEY = 'sgd6flad1fkhk0zyer4att5oo';
 const WATCHMODE_KEY = 'wm_O07ECDAPeJGzzNKRCtOLuke3U1AiRROe3Y443P48t7c';
 /* ===================================================================== */
 
-const APP_VERSION = '1.14.0';
+const APP_VERSION = '1.14.1';
 window.APP_VERSION = APP_VERSION;
 const REGION = 'US';
 const IMG = 'https://image.tmdb.org/t/p/';
@@ -1458,7 +1458,8 @@ async function loadInfoExtras(type, d, paint) {
     d._awSum = j && j.Awards && j.Awards !== 'N/A' ? j.Awards : null;
     if (d._bo || d._awSum) paint();
   }).catch(e => problemOnce('OMDb (box office, awards)', e)));
-  if (out) jobs.push(wikidataAwards(imdb, type === 'tv').then(a => { d._aw = a; if (a.length) paint(); }).catch(e => problemOnce('Awards', e)));
+  if (out) jobs.push(wikidataAwards(imdb, type === 'tv').then(a => { d._aw = a; if (a.length) paint(); })
+    .catch(e => { if (e && e.busy) d._extras = false; else problemOnce('Awards', e); })); // busy: quietly try again next time the card opens
   if (type === 'movie' && wmKey()) {
     const pv = rawProv(d['watch/providers'], true);
     if (!infoProviders(d, C['movie:' + d.id] || {}).length && (pv.rent.length || pv.buy.length))
@@ -1501,7 +1502,43 @@ const AWARD_SHOWS = [
   [/^Independent Spirit/i, 'Independent Spirit Awards'], [/^Annie Award/i, 'Annie Awards'], [/^Grammy/i, 'Grammy Awards'], [/^Peabody/i, 'Peabody Awards'],
   [/Emmy/i, 'Other Emmys'], [/^Saturn Award/i, 'Saturn Awards'], [/^AFI/i, 'AFI Awards'],
 ];
+/* Wikidata's query service allows only a few queries at once per phone, so they go one at a time,
+   and a "slow down" (429) waits and tries again instead of showing an error */
+let wdChain = Promise.resolve();
+function wdQuery(q) {
+  const run = async () => {
+    for (let attempt = 1; ; attempt++) {
+      let r;
+      try { r = await fetch('https://query.wikidata.org/sparql?format=json&query=' + encodeURIComponent(q)); }
+      catch (e) { throw new ApiError("Couldn't reach Wikidata for awards."); }
+      if (r.status === 429 || r.status === 503) {
+        if (attempt >= 4) { const e = new ApiError('Wikidata is busy; awards will load next time.'); e.busy = true; throw e; }
+        const wait = Math.min(15, +(r.headers.get('Retry-After') || 0) || attempt * 3);
+        await sleep(wait * 1000); continue;
+      }
+      if (!r.ok) throw new ApiError('Wikidata error ' + r.status + ' while loading awards.');
+      return ((await r.json()).results || {}).bindings || [];
+    }
+  };
+  const p = wdChain.then(run, run);
+  wdChain = p.catch(() => {});
+  return p;
+}
+/* Award lists are kept on the phone for a week (most titles' awards rarely change) */
+const LS_AWC = 'watchlist.awcache.v1';
+let AWC = {}; try { AWC = JSON.parse(localStorage.getItem(LS_AWC) || '{}') || {}; } catch (e) { AWC = {}; }
+function awCached(key) { const e = AWC[key]; return e && daysBetween(e.at, today()) < 7 ? e.g : null; }
+function awStore(key, g) {
+  AWC[key] = { at: today(), g };
+  const keys = Object.keys(AWC); if (keys.length > 150) keys.sort((a, b) => AWC[a].at.localeCompare(AWC[b].at)).slice(0, keys.length - 150).forEach(k => delete AWC[k]);
+  try { localStorage.setItem(LS_AWC, JSON.stringify(AWC)); } catch (e) { /* storage full: memory only */ }
+  return g;
+}
 async function wikidataAwards(imdb, tv) {
+  const ck = imdb + (tv ? ':tv' : ''), hit = awCached(ck); if (hit) return hit;
+  return awStore(ck, await wikidataAwardsLive(imdb, tv));
+}
+async function wikidataAwardsLive(imdb, tv) {
   const q = `SELECT ?kind ?awardLabel ?personLabel ?winnerLabel ?nomineeLabel ?year WHERE {
   ?w wdt:P345 "${imdb}" .
   { ?w p:P166 ?st . ?st ps:P166 ?award . BIND("won" AS ?kind) OPTIONAL { ?st pq:P1346 ?winner } }
@@ -1511,11 +1548,7 @@ async function wikidataAwards(imdb, tv) {
   OPTIONAL { ?st pq:P585 ?date } BIND(YEAR(?date) AS ?year)
   SERVICE wikibase:label { bd:serviceParam wikibase:language "en". }
 } LIMIT 800`;
-  let r;
-  try { r = await fetch('https://query.wikidata.org/sparql?format=json&query=' + encodeURIComponent(q)); }
-  catch (e) { throw new ApiError("Couldn't reach Wikidata for awards."); }
-  if (!r.ok) throw new ApiError('Wikidata error ' + r.status + ' while loading awards.');
-  const rows = ((await r.json()).results || {}).bindings || [];
+  const rows = await wdQuery(q);
   // one entry per show + category + person; a win replaces the matching nomination
   const map = new Map();
   for (const b of rows) {
