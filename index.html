@@ -289,6 +289,14 @@ body.welcome { padding-top: 0; }
 .rpick { touch-action: none; padding: 4px 0; cursor: pointer; }
 .rate-val { text-align: center; color: var(--sub); font-size: 15px; margin: 8px 0 16px; min-height: 20px; }
 .rate-btns { display: grid; gap: 10px; }
+.aw-sum { margin-bottom: 8px; }
+.aw { margin: 0 0 10px; }
+.aw-t { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; font-size: 15px; }
+.aw-t span { color: var(--sub); font-size: 13.5px; flex: none; }
+.aw-l { font-size: 14.5px; line-height: 1.45; margin-top: 2px; }
+.aw-l em { font-style: normal; font-weight: 700; color: var(--sub); margin-right: 2px; }
+.aw-l em.w { color: #c99700; }
+.aw-more { margin: 4px 0 6px; padding: 4px 0; }
 .sheet .opt { display: flex; align-items: center; justify-content: space-between; width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--line); background: none; padding: 14px 4px; font-size: 16px; }
 .sheet .opt small { color: var(--sub); }
 
@@ -399,15 +407,18 @@ input[type=text], input[type=search], input[type=password] { width: 100%; font-s
    OMDb: the key from the OMDb email (click the activation link first).
    MDBList (optional): gives Rotten Tomatoes scores for TV shows and the
    audience Popcornmeter. If it's blank, ratings come from OMDb.
+   Watchmode (optional): rent and buy prices on movie details. If it's
+   blank, details list the stores without prices.
    These are the built-in keys everyone uses unless they paste their own
    in Settings → API keys.
    ===================================================================== */
 const TMDB_KEY = '71fcbfa47781a86392bc05f2738bc2c8';
 const OMDB_KEY = '1f15fc7f';
 const MDBLIST_KEY = 'sgd6flad1fkhk0zyer4att5oo';
+const WATCHMODE_KEY = '';
 /* ===================================================================== */
 
-const APP_VERSION = '1.11.0';
+const APP_VERSION = '1.12.0';
 window.APP_VERSION = APP_VERSION;
 const REGION = 'US';
 const IMG = 'https://image.tmdb.org/t/p/';
@@ -456,7 +467,7 @@ function fmtRun(m) { if (!m) return ''; return m >= 60 ? `${Math.floor(m / 60)}h
 function load(k) { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { problem('Reading saved data', e); return null; } }
 let D = load(LS_DATA);
 if (!D || typeof D !== 'object' || !Array.isArray(D.profiles)) D = { profiles: [], active: null, tab: 'shows', lastRefresh: 0 };
-D.settings = Object.assign({ win: 14, tmdbKey: '', omdbKey: '', mdbKey: '', ghToken: '', newAt: 'top', pg: false, epLine: 'behind', rate: false }, D.settings || {});
+D.settings = Object.assign({ win: 14, tmdbKey: '', omdbKey: '', mdbKey: '', wmKey: '', ghToken: '', newAt: 'top', pg: false, epLine: 'behind', rate: false }, D.settings || {});
 /* Episode line on TV cards (Settings): 'behind' = S3E7 · 2 behind (default), 'last' = Last watched S3E7, 'next' = Next: S3E8 */
 const EP_LINE = [['behind', 'Behind'], ['last', 'Last watched'], ['next', 'Next up']];
 if (!EP_LINE.some(([v]) => v === D.settings.epLine)) D.settings.epLine = 'behind';
@@ -649,6 +660,7 @@ const findMovie = id => prof().movies.find(m => m.id === +id);
 const isPlaceholder = k => !k || /^PASTE_/.test(k.trim());
 const tmdbKey = () => (D.settings.tmdbKey || '').trim() || (isPlaceholder(TMDB_KEY) ? '' : TMDB_KEY.trim());
 const omdbKey = () => (D.settings.omdbKey || '').trim() || (isPlaceholder(OMDB_KEY) ? '' : OMDB_KEY.trim());
+const wmKey = () => (D.settings.wmKey || '').trim() || (isPlaceholder(WATCHMODE_KEY) ? '' : WATCHMODE_KEY.trim());
 const mdbKey = () => (D.settings.mdbKey || '').trim() || (isPlaceholder(MDBLIST_KEY) ? '' : MDBLIST_KEY.trim());
 const ratingsOn = () => !!(mdbKey() || omdbKey());
 
@@ -1390,12 +1402,115 @@ async function openInfo(type, id, sh) {
     catch (e) { problem('Ratings', e); }
     d._rLoading = false;
   }
-  // US box office for released movies: one OMDb lookup per movie per app session, not stored
-  if (type === 'movie' && d._bo === undefined && omdbKey() && d.imdb_id && (d.release_date || '9999') <= today()) {
-    d._bo = null;
-    try { const j = await omdb(d.imdb_id); d._bo = j && j.BoxOffice && j.BoxOffice !== 'N/A' ? j.BoxOffice : null; if (d._bo) paint(); }
-    catch (e) { problem('Box office', e); }
+  loadInfoExtras(type, d, paint);
+}
+/* Looked up once per title per app session when its details open, never stored:
+   OMDb (US box office, awards summary), Wikidata (award list), Watchmode (rent/buy prices) */
+const reportedOnce = new Set();
+function problemOnce(what, e) { if (reportedOnce.has(what)) return; reportedOnce.add(what); problem(what, e); }
+async function loadInfoExtras(type, d, paint) {
+  if (d._extras) return; d._extras = true;
+  const imdb = type === 'tv' ? d.external_ids && d.external_ids.imdb_id : d.imdb_id;
+  if (!imdb || !/^tt\d+$/.test(imdb)) return;
+  const out = type === 'tv' ? !!d.first_air_date && d.first_air_date <= today() : (d.release_date || '9999') <= today();
+  const jobs = [];
+  if (out && omdbKey()) jobs.push(omdb(imdb).then(j => {
+    d._bo = type === 'movie' && j && j.BoxOffice && j.BoxOffice !== 'N/A' ? j.BoxOffice : null;
+    d._awSum = j && j.Awards && j.Awards !== 'N/A' ? j.Awards : null;
+    if (d._bo || d._awSum) paint();
+  }).catch(e => problemOnce('OMDb (box office, awards)', e)));
+  if (out) jobs.push(wikidataAwards(imdb, type === 'tv').then(a => { d._aw = a; if (a.length) paint(); }).catch(e => problemOnce('Awards', e)));
+  if (type === 'movie' && wmKey()) {
+    const pv = rawProv(d['watch/providers'], true);
+    if (!infoProviders(d, C['movie:' + d.id] || {}).length && (pv.rent.length || pv.buy.length))
+      jobs.push(watchmodePrices(imdb).then(w => { d._wm = w; if (w) paint(); }).catch(e => problemOnce('Rent/buy prices', e)));
   }
+  await Promise.all(jobs);
+}
+
+/* ---- rent / buy prices (Watchmode) ---- */
+const wmName = n => /amazon/i.test(n) ? 'Prime Video' : /itunes|apple/i.test(n) ? 'Apple TV' : /vudu|fandango/i.test(n) ? 'Fandango at Home'
+  : /google/i.test(n) ? 'Google Play' : /youtube/i.test(n) ? 'YouTube' : /microsoft/i.test(n) ? 'Microsoft Store' : String(n || '');
+async function watchmodePrices(imdb) {
+  let r;
+  try { r = await fetch(`https://api.watchmode.com/v1/title/${encodeURIComponent(imdb)}/sources/?apiKey=${encodeURIComponent(wmKey())}&regions=US`, { cache: 'no-store' }); }
+  catch (e) { throw new ApiError("Couldn't reach Watchmode for rent and buy prices."); }
+  if (r.status === 401 || r.status === 403) throw new ApiError('Watchmode says the key is invalid. Check it in Settings → API keys.', true);
+  if (r.status === 429) throw new ApiError('Watchmode monthly limit reached. Prices come back next month.');
+  if (r.status === 404) return null;
+  if (!r.ok) throw new ApiError('Watchmode error ' + r.status);
+  const list = await r.json().catch(() => []);
+  // cheapest per type; HD or better unless only SD is offered; on a tie, Prime Video
+  const best = type => {
+    const all = (Array.isArray(list) ? list : []).filter(x => x && x.type === type && (!x.region || x.region === 'US') && +x.price > 0)
+      .map(x => ({ name: wmName(x.name), price: +x.price, sd: x.format === 'SD' }));
+    const hd = all.filter(x => !x.sd), pool = hd.length ? hd : all;
+    pool.sort((a, b) => a.price - b.price || (b.name === 'Prime Video') - (a.name === 'Prime Video'));
+    return pool[0] || null;
+  };
+  return { rent: best('rent'), buy: best('buy') };
+}
+const price$ = n => '$' + n.toFixed(2);
+
+/* ---- awards (Wikidata list + OMDb summary) ---- */
+// Award shows in order of prominence; anything else goes under "Other awards"
+const AWARD_SHOWS = [
+  [/^Academy Award/i, 'Academy Awards'], [/^Primetime Emmy/i, 'Primetime Emmys'], [/^Golden Globe/i, 'Golden Globes'],
+  [/^(BAFTA|British Academy)/i, 'BAFTA Awards'], [/^(Screen Actors Guild|SAG)/i, 'SAG Awards'], [/^Critics' Choice/i, "Critics' Choice Awards"],
+  [/^Directors Guild/i, 'DGA Awards'], [/^Writers Guild/i, 'WGA Awards'], [/^Producers Guild/i, 'PGA Awards'],
+  [/Palme d'Or|Cannes/i, 'Cannes Film Festival'], [/Golden Lion|Silver Lion|Volpi Cup|Venice/i, 'Venice Film Festival'], [/Golden Bear|Silver Bear|Berlin/i, 'Berlin Film Festival'],
+  [/^Independent Spirit/i, 'Independent Spirit Awards'], [/^Annie Award/i, 'Annie Awards'], [/^Grammy/i, 'Grammy Awards'], [/^Peabody/i, 'Peabody Awards'],
+  [/Emmy/i, 'Other Emmys'], [/^Saturn Award/i, 'Saturn Awards'], [/^AFI/i, 'AFI Awards'],
+];
+async function wikidataAwards(imdb, tv) {
+  const q = `SELECT ?kind ?awardLabel ?personLabel ?winnerLabel ?nomineeLabel ?year WHERE {
+  ?w wdt:P345 "${imdb}" .
+  { ?w p:P166 ?st . ?st ps:P166 ?award . BIND("won" AS ?kind) OPTIONAL { ?st pq:P1346 ?winner } }
+  UNION { ?w p:P1411 ?st . ?st ps:P1411 ?award . BIND("nom" AS ?kind) OPTIONAL { ?st pq:P2453 ?nominee } }
+  UNION { ?person p:P166 ?st . ?st ps:P166 ?award ; pq:P1686 ?w . BIND("won" AS ?kind) }
+  UNION { ?person p:P1411 ?st . ?st ps:P1411 ?award ; pq:P1686 ?w . BIND("nom" AS ?kind) }
+  OPTIONAL { ?st pq:P585 ?date } BIND(YEAR(?date) AS ?year)
+  SERVICE wikibase:label { bd:serviceParam wikibase:language "en". }
+} LIMIT 800`;
+  let r;
+  try { r = await fetch('https://query.wikidata.org/sparql?format=json&query=' + encodeURIComponent(q)); }
+  catch (e) { throw new ApiError("Couldn't reach Wikidata for awards."); }
+  if (!r.ok) throw new ApiError('Wikidata error ' + r.status + ' while loading awards.');
+  const rows = ((await r.json()).results || {}).bindings || [];
+  // one entry per show + category + person; a win replaces the matching nomination
+  const map = new Map();
+  for (const b of rows) {
+    const label = b.awardLabel && b.awardLabel.value; if (!label || /^Q\d+$/.test(label)) continue;
+    const kind = b.kind.value, who = ['personLabel', 'winnerLabel', 'nomineeLabel'].map(k => b[k] && b[k].value).find(v => v && !/^Q\d+$/.test(v)) || '';
+    const show = (AWARD_SHOWS.find(([re]) => re.test(label)) || [null, 'Other awards'])[1];
+    const cat = show === 'Other awards' ? label : label.replace(/^.*?\bAwards?\s+for\s+/i, '').replace(/^.*?\bEmmy Award for\s+/i, '');
+    const key = show + '|' + cat + '|' + who;
+    const e = map.get(key) || { show, cat, who, won: false, years: new Set() };
+    if (kind === 'won') e.won = true;
+    if (b.year && b.year.value) e.years.add(b.year.value);
+    map.set(key, e);
+  }
+  // drop a person-less duplicate when the same category also lists the person
+  const list = [...map.values()].filter(e => e.who || ![...map.values()].some(o => o !== e && o.who && o.show === e.show && o.cat === e.cat && o.won === e.won));
+  const groups = [];
+  for (const [, name] of [...AWARD_SHOWS, [null, 'Other awards']]) {
+    if (groups.some(g => g.name === name)) continue;
+    const items = list.filter(e => e.show === name); if (!items.length) continue;
+    const fmt = e => e.cat + (e.who ? ` (${e.who})` : '') + (tv && e.years.size ? ` ${[...e.years].sort().join(', ')}` : '');
+    groups.push({ name, won: items.filter(e => e.won).map(fmt).sort(), nom: items.filter(e => !e.won).map(fmt).sort(), total: items.length });
+  }
+  return groups;
+}
+const AWARDS_FIRST = 3;
+function awardsHtml(d) {
+  const sum = d._awSum ? d._awSum.replace(/\.\s+/g, ' · ').replace(/\.$/, '') : '', groups = d._aw || [];
+  if (!sum && !groups.length) return '';
+  const shown = d._awAll ? groups : groups.slice(0, AWARDS_FIRST), more = groups.length - shown.length;
+  return `<div class="mi-h">Awards</div>${sum ? `<div class="mi-line aw-sum">${esc(sum)}</div>` : ''}` +
+    shown.map(g => `<div class="aw"><div class="aw-t"><b>${esc(g.name)}</b><span>${g.won.length ? `Won ${g.won.length} of ${g.total}` : `${g.total} nomination${g.total === 1 ? '' : 's'}`}</span></div>` +
+      (g.won.length ? `<div class="aw-l"><em class="w">Won</em> ${esc(g.won.join(', '))}</div>` : '') +
+      (g.nom.length ? `<div class="aw-l"><em>Nominated</em> ${esc(g.nom.join(', '))}</div>` : '') + '</div>').join('') +
+    (more > 0 ? `<button class="linkb aw-more" data-act="awAll">Show all awards (${more} more)</button>` : d._awAll && groups.length > AWARDS_FIRST ? '<button class="linkb aw-more" data-act="awAll">Show fewer awards</button>' : '');
 }
 function paintInfo(sh, k) {
   if (!sheetStack.includes(sh) || sh.k !== k || !MI[k]) return;
@@ -1440,9 +1555,10 @@ function simHtml(d, type) {
 function rentBuyHtml(d) {
   const pv = rawProv(d['watch/providers'], true), t = today(), dt = usDates(d.release_dates);
   const rent = storeNames(pv.rent), buy = storeNames(pv.buy), list = n => esc(n.slice(0, 4).join(', ') + (n.length > 4 ? ' and more' : ''));
-  const lines = [];
-  if (rent.length) lines.push(`<b>Rent now</b> on ${list(rent)}`);
-  if (buy.length) lines.push(`<b>Buy now</b> on ${list(buy)}`);
+  const lines = [], wm = d._wm || {};
+  const priced = (verb, o) => `<b>${verb}</b> ${price$(o.price)} on ${esc(o.name)}${o.sd ? ' (SD)' : ''}`;
+  if (wm.rent) lines.push(priced('Rent', wm.rent)); else if (rent.length) lines.push(`<b>Rent now</b> on ${list(rent)}`);
+  if (wm.buy) lines.push(priced('Buy', wm.buy)); else if (buy.length) lines.push(`<b>Buy now</b> on ${list(buy)}`);
   if (!rent.length && !buy.length && dt.dig && dt.dig > t) lines.push(`<b>Rent/buy</b> from ${fmtDate(dt.dig, false)}`);
   else if (!rent.length && buy.length) lines.push('<span class="dim">Rent not available yet</span>');
   if (!lines.length && dt.th && dt.th > t) lines.push(`<b>In theaters</b> ${fmtDate(dt.th, false)}`);
@@ -1519,6 +1635,7 @@ function showInfoHtml(d) {
     ${creators.length ? `<div class="mi-h">Created by</div><div class="mi-line">${peopleLinks(creators)}</div>` : ''}
     ${music.length ? `<div class="mi-h">Music</div><div class="mi-line">${peopleLinks(music)}</div>` : ''}
     ${castHtml(cast)}
+    ${awardsHtml(d)}
     ${parentsGuideHtml(cert, tvDesc, (d.external_ids && d.external_ids.imdb_id) || c.imdb, d.name)}
     ${simHtml(d, 'tv')}`;
 }
@@ -1553,6 +1670,7 @@ function movieInfoHtml(d) {
     ${castHtml(cast.map(p => ({ id: p.id, name: p.name, img: p.profile_path, role: p.character })))}
     ${rel ? `<div class="mi-h">Release</div><div class="mi-line">${rel}</div>` : ''}
     ${boxOfficeHtml(d)}
+    ${awardsHtml(d)}
     ${parentsGuideHtml(cert, mDesc, d.imdb_id || c.imdb, d.title)}
     ${simHtml(d, 'movie')}`;
 }
@@ -1786,7 +1904,7 @@ async function addAllFranchise(k) {
 /* ---------- settings ---------- */
 function settingsHtml() {
   const p = prof(), w = +D.settings.win;
-  const builtT = !isPlaceholder(TMDB_KEY), builtO = !isPlaceholder(OMDB_KEY), builtM = !isPlaceholder(MDBLIST_KEY);
+  const builtT = !isPlaceholder(TMDB_KEY), builtO = !isPlaceholder(OMDB_KEY), builtM = !isPlaceholder(MDBLIST_KEY), builtW = !isPlaceholder(WATCHMODE_KEY);
   const last = D.lastRefresh ? new Date(D.lastRefresh).toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : 'never';
   return `
   <h3>Profiles</h3><div class="group">
@@ -1821,6 +1939,7 @@ function settingsHtml() {
     <label class="fld">TMDB key<input type="text" id="kT" value="${esc(D.settings.tmdbKey)}" placeholder="${builtT ? 'Using the built-in key' : 'Not set'}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></label>
     <label class="fld">OMDb key<input type="text" id="kO" value="${esc(D.settings.omdbKey)}" placeholder="${builtO ? 'Using the built-in key' : 'Not set'}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></label>
     <label class="fld">MDBList key (better Rotten Tomatoes coverage)<input type="text" id="kM" value="${esc(D.settings.mdbKey)}" placeholder="${builtM ? 'Using the built-in key' : 'Not set'}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></label>
+    <label class="fld">Watchmode key (rent and buy prices)<input type="text" id="kW" value="${esc(D.settings.wmKey || '')}" placeholder="${builtW ? 'Using the built-in key' : 'Not set'}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></label>
     <button class="btn sm" data-act="saveKeys">Save keys</button></div>
   <p class="note">Optional. Leave blank to use the keys built into the app, or paste your own free keys to use those instead.</p>
   <h3>Sync between phones</h3>
@@ -1841,6 +1960,8 @@ function settingsHtml() {
     <p>This app uses the TMDB API but is not endorsed or certified by TMDB.</p>
     <p>Streaming availability provided by JustWatch.</p>
     <p>Ratings via OMDb and MDBList.</p>
+    <p>Awards from Wikidata and OMDb.</p>
+    ${wmKey() ? '<p>Rent and buy prices from Watchmode.</p>' : ''}
     <p>Watchlist v${APP_VERSION}</p>
   </div>`;
 }
@@ -2109,6 +2230,7 @@ const ACT = {
     if (D.settings.rate && validRating(m.rating) === null) openRate(m.id, () => setTimeout(undo, 300)); else undo();
   },
   rateOpen(b) { openRate(b.dataset.id); },
+  awAll(b) { const sh = sheetOf(b), d = sh && MI[sh.k]; if (!d) return; d._awAll = !d._awAll; paintInfo(sh, sh.k); },
   rateZero(b) { const sh = sheetOf(b); if (sh && sh.setVal) sh.setVal(0); },
   rateSave(b) { const sh = sheetOf(b); if (!sh || !sh.rate) return; const v = sh.rate.get(); if (v === null) return; const id = sh.rate.id; closeSheet(); setRating(id, v); toast(`Rated ${ratingWords(v).toLowerCase()}`); },
   rateSkip(b) { closeSheet(); },
@@ -2162,7 +2284,7 @@ const ACT = {
   epLine(b) { D.settings.epLine = b.dataset.v; save(); render(); rerenderSettings(); },
   win(b) { D.settings.win = +b.dataset.v; save(); render(); rerenderSettings(); },
   saveKeys() {
-    D.settings.tmdbKey = ($('#kT').value || '').trim(); D.settings.omdbKey = ($('#kO').value || '').trim(); D.settings.mdbKey = ($('#kM').value || '').trim(); save();
+    D.settings.tmdbKey = ($('#kT').value || '').trim(); D.settings.omdbKey = ($('#kO').value || '').trim(); D.settings.mdbKey = ($('#kM').value || '').trim(); D.settings.wmKey = ($('#kW').value || '').trim(); save();
     document.activeElement && document.activeElement.blur(); rerenderSettings(); render(); toast('Keys saved'); refresh({ force: true });
   },
   rank(b) { openRank(b.dataset.kind); },
