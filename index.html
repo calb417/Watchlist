@@ -290,8 +290,20 @@ body.welcome { padding-top: 0; }
 .rpick { touch-action: none; padding: 4px 0; cursor: pointer; }
 .rate-val { text-align: center; color: var(--sub); font-size: 15px; margin: 8px 0 16px; min-height: 20px; }
 .rate-btns { display: grid; gap: 10px; }
-.aw-sum { margin-bottom: 8px; }
+.awrow.aw-sum { margin: 2px 0 12px; }
+.awrow.aw-sum > span:first-child { flex: 1; min-width: 0; }
+.awrow.aw-sum small { display: block; color: var(--sub); font-size: 13.5px; margin-top: 2px; }
 .aw { margin: 0 0 10px; }
+.aw[data-act] { cursor: pointer; }
+.ad-g { margin: 0 0 16px; }
+.ad-h { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; font-size: 16px; padding-bottom: 6px; border-bottom: .5px solid var(--line); }
+.ad-h span { color: var(--sub); font-size: 13.5px; flex: none; }
+.ad-r { display: flex; gap: 10px; align-items: baseline; padding: 7px 0; font-size: 15px; line-height: 1.35; }
+.ad-r em { flex: none; width: 82px; font-style: normal; font-weight: 700; font-size: 13.5px; color: var(--sub); }
+.ad-r em.w { color: #c99700; }
+.ad-r div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.ad-r small { display: block; color: var(--sub); font-size: 13.5px; }
+.ad-p { font-size: 15px; line-height: 1.5; margin: 0 0 12px; overflow-wrap: anywhere; }
 .aw-t { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; font-size: 15px; }
 .aw-t span { color: var(--sub); font-size: 13.5px; flex: none; }
 .aw-l { font-size: 14.5px; line-height: 1.45; margin-top: 2px; }
@@ -462,7 +474,7 @@ const MDBLIST_KEY = 'sgd6flad1fkhk0zyer4att5oo';
 const WATCHMODE_KEY = 'wm_O07ECDAPeJGzzNKRCtOLuke3U1AiRROe3Y443P48t7c';
 /* ===================================================================== */
 
-const APP_VERSION = '1.15.1';
+const APP_VERSION = '1.16.0';
 window.APP_VERSION = APP_VERSION;
 const REGION = 'US';
 const IMG = 'https://image.tmdb.org/t/p/';
@@ -1587,11 +1599,156 @@ function awardsHtml(d) {
   const sum = d._awSum ? d._awSum.replace(/\.\s+/g, ' · ').replace(/\.$/, '') : '', groups = d._aw || [];
   if (!sum && !groups.length) return '';
   const shown = d._awAll ? groups : groups.slice(0, AWARDS_FIRST), more = groups.length - shown.length;
-  return `<div class="mi-h">Awards</div>${sum ? `<div class="mi-line aw-sum">${esc(sum)}</div>` : ''}` +
-    shown.map(g => `<div class="aw"><div class="aw-t"><b>${esc(g.name)}</b><span>${g.won.length ? `Won ${g.won.length} of ${g.total}` : `${g.total} nomination${g.total === 1 ? '' : 's'}`}</span></div>` +
+  return `<div class="mi-h">Awards</div><button class="awrow aw-sum" data-act="awDetails"><span>${esc(sum || 'All awards')}<small>See what they were</small></span><span class="chev">›</span></button>` +
+    shown.map(g => `<div class="aw" data-act="awDetails"><div class="aw-t"><b>${esc(g.name)}</b><span>${g.won.length ? `Won ${g.won.length} of ${g.total}` : `${g.total} nomination${g.total === 1 ? '' : 's'}`}</span></div>` +
       (g.won.length ? `<div class="aw-l"><em class="w">Won</em> ${esc(g.won.join(', '))}</div>` : '') +
       (g.nom.length ? `<div class="aw-l"><em>Nominated</em> ${esc(g.nom.join(', '))}</div>` : '') + '</div>').join('') +
     (more > 0 ? `<button class="linkb aw-more" data-act="awAll">Show all awards (${more} more)</button>` : d._awAll && groups.length > AWARDS_FIRST ? '<button class="linkb aw-more" data-act="awAll">Show fewer awards</button>' : '');
+}
+/* ---- full award details (the card behind the Awards section) ----
+   OMDb only gives totals ("3 wins & 1 nomination total"), so the card reads the title's Wikipedia awards table
+   (or its separate "List of accolades received by…" page), adds any show only Wikidata has, and links to IMDb's own list.
+   Looked up when the card opens; kept in memory only. */
+const awClean = x => (x || '').replace(/\[[^\]]*\]/g, '').replace(/\u2019/g, "'").replace(/\s+/g, ' ').replace(/\s+([,.;:)])/g, '$1').trim();
+// Cell text without footnotes, hidden sort keys or embedded styles; line breaks and list items become commas
+function awCell(c) {
+  const n = c.cloneNode(true);
+  n.querySelectorAll('style, script, sup.reference, .reference, [style*="display:none"], [style*="display: none"]').forEach(x => x.remove());
+  n.querySelectorAll('br').forEach(x => x.replaceWith(', '));
+  n.querySelectorAll('li, p').forEach(x => x.append(', '));
+  return awClean(n.textContent).replace(/(\s*,)+/g, ',').replace(/^[,\s]+|[,\s]+$/g, '').replace(/,(?=\S)/g, ', ').replace(/(\d), (?=\d{3}\b)/g, '$1,');
+}
+// A table as a plain grid, with merged cells repeated into every row and column they cover
+function awGrid(table) {
+  const grid = [];
+  [...table.rows].forEach((tr, y) => {
+    const row = grid[y] || (grid[y] = []); let x = 0;
+    for (const c of tr.cells) {
+      while (row[x]) x++;
+      const v = { t: awCell(c), th: c.tagName === 'TH' }, w = Math.min(c.colSpan || 1, 20), h = Math.min(c.rowSpan || 1, table.rows.length - y);
+      for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) (grid[y + j] || (grid[y + j] = []))[x + i] = v;
+      x += w;
+    }
+  });
+  return grid;
+}
+const AW_WON = /^(won|win|wins|winner|awarded|honou?red|honou?ree|recipient|included|gold|1st|first)\b/i;
+const AW_NOM = /^(nominated|nominee|nomination|finalist|runner|pending|short-?list|long-?list|silver|bronze|\d+(nd|rd|th)|second|third|special mention|honou?rable)/i;
+const AW_PLAIN_HEAD = /^((major |other |industry |critical |film |television )?(accolades?|awards?|nominations?|honou?rs|recognition)( (and|&) (accolades?|awards?|nominations?|honou?rs|recognition))*|reception|critical (response|reception)|legacy|release|references|(season|series) \w+|\d{4}.*)$/i;
+// Every award table in a page. only: keep just this title's rows, for lists shared by a whole franchise
+function wikiAwardRows(doc, only) {
+  const out = [], same = t => normQ(t).replace(/^the /, ''); let head = '';
+  for (const el of doc.querySelectorAll('h2, h3, h4, h5, table.wikitable')) {
+    if (el.tagName !== 'TABLE') { head = awCell(el).replace(/\s*edit$/i, ''); continue; }
+    const g = awGrid(el), hy = g.findIndex(r => r && r.some(c => c && c.th && /^(results?|outcome)$/i.test(c.t))); if (hy < 0) continue;
+    const heads = Array.from(g[hy], c => c ? c.t : ''), col = re => heads.findIndex(h => re.test(h));
+    const res = col(/^(results?|outcome)$/i), date = col(/^(year|date|ceremony date|award year)|date of/i), film = col(/^(film|movie|series|show|title|work)$/i);
+    let cat = col(/categor/i), show = col(/^(association|organi[sz]ation|award(ing)? (body|ceremony|show)|festival|award(s|\(s\))?\s*\/|event|institution|guild)/i);
+    const aw = col(/^awards?(\(s\))?$/i), cer = col(/^ceremony$/i);
+    if (cat < 0 && show >= 0) cat = aw; else if (show < 0) show = aw;
+    if (cat < 0 && show < 0) continue;
+    const who = col(/recipient|nominee|nominated|person|winner|name|honou?ree|artist|cast|crew/i);
+    if (only && film < 0) continue;
+    for (const r of g.slice(hy + 1)) {
+      if (!r || !r[res]) continue;
+      const at = i => i >= 0 && r[i] ? r[i].t : '', result = at(res), won = AW_WON.test(result);
+      if (!won && !AW_NOM.test(result)) continue;
+      if (only && same(at(film)) !== same(only)) continue;
+      let name = at(show) || (head && !AW_PLAIN_HEAD.test(head) ? head : '') || at(cer) || head || 'Awards';
+      const c = at(cat), y = (at(date).match(/\b(19|20)\d{2}\b/) || name.match(/\b(19|20)\d{2}\b/) || [''])[0];
+      out.push({ show: name, cat: c === name ? '' : c, who: at(who) === c ? '' : at(who), year: y, won, res: won ? 'Won' : /^nomin/i.test(result) ? 'Nominated' : result });
+    }
+  }
+  return out;
+}
+// No table on the page: what its awards section says, or else the paragraphs that mention an award
+function wikiAwardText(doc) {
+  const text = els => els.map(awCell).filter(t => t.length > 15), cut = (a, n) => a.slice(0, n).map(t => t.length > 900 ? t.slice(0, 900).replace(/\s+\S*$/, '') + '…' : t);
+  for (const h of doc.querySelectorAll('h2, h3, h4')) {
+    if (!/\b(accolades?|awards?|honou?rs|recognition|nominations?)\b/i.test(h.textContent)) continue;
+    const lvl = +h.tagName[1], els = [];
+    for (let n = (h.closest('.mw-heading') || h).nextElementSibling; n; n = n.nextElementSibling) {
+      const nh = /^H[2-6]$/.test(n.tagName) ? n : n.matches('.mw-heading') ? n.querySelector('h2, h3, h4, h5, h6') : null;
+      if (nh && +nh.tagName[1] <= lvl) break;
+      if (n.tagName === 'P') els.push(n); else if (/^[UO]L$/.test(n.tagName)) els.push(...n.children);
+    }
+    const t = text(els); if (t.length) return cut(t, 12);
+  }
+  return cut(text([...doc.querySelectorAll('p')]).filter(t => /\b(won|wins|winning|winner|nominated|nominations?|received|awarded)\b/i.test(t) && /\b(awards?|prizes?|golden globes?|oscars?|emmys?|baftas?)\b/i.test(t)), 3);
+}
+async function wikiAwards(imdb) {
+  const page = async title => {
+    const j = await wikiApi({ action: 'parse', page: title, prop: 'text', redirects: 1, disableeditsection: 1, disablelimitreport: 1 });
+    return j.parse ? { title: j.parse.title || title, doc: new DOMParser().parseFromString(j.parse.text || '', 'text/html') } : null;
+  };
+  // IMDb id → Wikidata item → its English Wikipedia article
+  const f = await wikiApi({ action: 'query', list: 'search', srsearch: 'haswbstatement:P345=' + imdb, srlimit: 5 }, 'www.wikidata.org');
+  const ids = ((f.query && f.query.search) || []).map(x => x.title).filter(t => /^Q\d+$/.test(t)); if (!ids.length) return { rows: [], text: [] };
+  const e = await wikiApi({ action: 'wbgetentities', ids: ids.join('|'), props: 'sitelinks', sitefilter: 'enwiki' }, 'www.wikidata.org');
+  const art = ids.map(i => ((((e.entities || {})[i] || {}).sitelinks || {}).enwiki || {}).title).find(Boolean); if (!art) return { rows: [], text: [] };
+  const main = await page(art); if (!main) return { rows: [], text: [] };
+  const base = art.replace(/\s*\([^)]*\)$/, '');
+  // long lists live on their own page, linked at the top of the awards section
+  const lists = [...new Set([...main.doc.querySelectorAll('.hatnote a[href^="/wiki/"]')].map(a => decodeURIComponent(a.getAttribute('href').slice(6)).replace(/_/g, ' ').replace(/#.*$/, '')))].filter(t => /^List of (accolades|awards)/i.test(t));
+  const own = lists.find(t => t.replace(/^.*?received by /i, '').replace(/\s*\([^)]*\)$/, '').toLowerCase() === base.toLowerCase()), lt = own || lists[0];
+  if (lt) {
+    const l = await page(lt), rows = l ? wikiAwardRows(l.doc, own ? '' : base) : [];
+    if (rows.length) return { rows, text: [], page: l.title };
+  }
+  const rows = wikiAwardRows(main.doc);
+  return { rows, text: rows.length ? [] : wikiAwardText(main.doc), page: main.title };
+}
+const awKey = n => n.toLowerCase().replace(/\b(the|awards?|for|of)\b/g, '').replace(/[^a-z0-9]/g, '');
+function awardDetails(d) {
+  const rows = ((d._awFull && d._awFull.rows) || []).slice(), groups = new Map();
+  const place = name => {
+    const n = name.replace(/^Primetime Creative Arts Emmy/i, 'Primetime Emmy').replace(/^\d+(st|nd|rd|th) (annual )?/i, ''), i = AWARD_SHOWS.findIndex(([re]) => re.test(n));
+    // festivals and "Emmy" match loosely, so those keep the name they came with
+    return { name: i >= 0 && AWARD_SHOWS[i][0].source[0] === '^' ? AWARD_SHOWS[i][1] : n, rank: i < 0 ? 99 : i };
+  };
+  const add = r => { const p = place(r.show), k = awKey(p.name); if (!groups.has(k)) groups.set(k, { name: p.name, rank: p.rank, items: [] }); groups.get(k).items.push(r); };
+  rows.forEach(add);
+  // shows only Wikidata knows about
+  const have = new Set(groups.keys()), ranks = new Set([...groups.values()].map(g => g.rank));
+  for (const g of d._aw || []) for (const [list, won] of [[g.won, true], [g.nom, false]]) for (const t of list) {
+    const m = g.name === 'Other awards' ? t.match(/^(.*?\b(?:Awards?|Prize))\s+for\s+(.+)$/i) : null, show = m ? m[1] : g.name === 'Other awards' ? t : g.name, p = place(show);
+    if (have.has(awKey(p.name)) || (p.rank < 99 && ranks.has(p.rank))) continue;
+    // the same award under another name ("Gotham Awards" / "Gotham Independent Film Award")
+    const w1 = v => normQ(v).split(' ')[0], c = normQ(m ? m[2] : t);
+    if (rows.some(r => w1(r.show) === w1(show) && normQ(r.cat) === c)) continue;
+    add({ show, cat: m ? m[2] : show === t ? '' : t, who: '', year: '', won, res: won ? 'Won' : 'Nominated' });
+  }
+  const out = [...groups.values()]; out.forEach(g => { g.won = g.items.filter(x => x.won).length; g.items.sort((a, b) => b.won - a.won || b.year.localeCompare(a.year)); });
+  return out.sort((a, b) => a.rank - b.rank || b.won - a.won || b.items.length - a.items.length || a.name.localeCompare(b.name));
+}
+const plur = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+function awardDetailsHtml(d) {
+  const f = d._awFull, groups = awardDetails(d), all = groups.flatMap(g => g.items), won = all.filter(x => x.won).length, nom = all.length - won;
+  const sum = d._awSum ? d._awSum.replace(/\.\s+/g, ' · ').replace(/\.$/, '') : '', imdb = d.imdb_id || (d.external_ids && d.external_ids.imdb_id);
+  const num = re => +((sum.match(re) || [])[1] || 0), short = f && sum && all.length < num(/(\d+) wins?\b/i) + num(/(\d+) nominations?\b/i);
+  const body = groups.map(g => {
+    const ys = [...new Set(g.items.map(x => x.year))], one = ys.length === 1 ? ys[0] : '';
+    return `<div class="ad-g"><div class="ad-h"><b>${esc(g.name)}${one && !g.name.includes(one) ? ` ${one}` : ''}</b><span>${g.won ? `Won ${g.won} of ${g.items.length}` : plur(g.items.length, 'nomination')}</span></div>` +
+      g.items.map(x => { const sub = [x.cat && normQ(x.who) !== normQ(d.title || d.name) ? x.who : '', one ? '' : x.year].filter(Boolean).join(' · '); return `<div class="ad-r"><em class="${x.won ? 'w' : ''}">${esc(x.res)}</em><div>${esc(x.cat || x.who || g.name)}${sub ? `<small>${esc(sub)}</small>` : ''}</div></div>`; }).join('') + '</div>';
+  }).join('');
+  const text = f && f.text && f.text.length ? `<div class="mi-h">From Wikipedia</div>${f.text.map(t => `<p class="ad-p">${esc(t)}</p>`).join('')}` : '';
+  const state = !f ? '<p class="dim">Looking up the full list…</p>'
+    : f.err ? `<p class="dim">${esc(f.err)}</p><button class="linkb aw-more" data-act="awRetry">Try again</button>`
+    : !all.length && !text ? '<p class="dim">Wikipedia doesn\'t list the awards for this one. IMDb has them.</p>'
+    : short ? `<p class="note" style="margin:0 2px 10px">${all.length ? `Listed here: ${plur(won, 'win')}, ${plur(nom, 'nomination')}. ` : ''}The total above is IMDb's, which also counts smaller awards.</p>` : '';
+  const links = [imdb ? `<a class="pglink" href="https://www.imdb.com/title/${encodeURIComponent(imdb)}/awards/" target="_blank" rel="noopener">Every award on IMDb ›</a>` : '',
+    f && f.page ? `<a class="pglink" href="https://en.wikipedia.org/wiki/${encodeURIComponent(f.page.replace(/ /g, '_'))}" target="_blank" rel="noopener">Wikipedia ›</a>` : ''].join('');
+  return `<h2>Awards</h2><p class="dim" style="margin-top:0">${esc(d.title || d.name)}${sum ? `<br>${esc(sum)}` : ''}</p>${body}${text}${state}<div class="pglinks">${links}</div>`;
+}
+async function loadAwardDetails(d, sh) {
+  const paint = () => { if (sheetStack.includes(sh)) sh.el.innerHTML = awardDetailsHtml(d); };
+  paint(); if (d._awFull) return;
+  const imdb = d.imdb_id || (d.external_ids && d.external_ids.imdb_id);
+  try { d._awFull = await (d._awFullP || (d._awFullP = wikiAwards(imdb))); }
+  catch (e) { d._awFull = { rows: [], text: [], err: e instanceof ApiError ? e.message : "Couldn't read the award list." }; if (!(e instanceof ApiError)) problemOnce('Award details', e); }
+  paint();
+  // a failed lookup is shown once, then tried again next time
+  d._awFullP = null; if (d._awFull.err) d._awFull = null;
 }
 function paintInfo(sh, k) {
   if (!sheetStack.includes(sh) || sh.k !== k || !MI[k]) return;
@@ -2045,7 +2202,7 @@ function settingsHtml() {
     <p>This app uses the TMDB API but is not endorsed or certified by TMDB.</p>
     <p>Streaming availability provided by JustWatch.</p>
     <p>Ratings via OMDb and MDBList.</p>
-    <p>Awards from Wikidata and OMDb; award show nominees from Wikipedia.</p>
+    <p>Awards from Wikipedia, Wikidata and OMDb; award show nominees from Wikipedia.</p>
     ${wmKey() ? '<p>Rent and buy prices from Watchmode.</p>' : ''}
     <p>Watchlist v${APP_VERSION}</p>
   </div>`;
@@ -2240,8 +2397,8 @@ async function checkAwardShows(force) {
 async function wikiApi(params, host) {
   const u = `https://${host || 'en.wikipedia.org'}/w/api.php?` + new URLSearchParams(Object.assign({ format: 'json', formatversion: 1, origin: '*' }, params));
   let r;
-  try { r = await fetch(u); } catch (e) { throw new ApiError("Couldn't reach Wikipedia for award show nominees."); }
-  if (!r.ok) throw new ApiError((host ? 'Wikidata' : 'Wikipedia') + ' error ' + r.status + ' while checking award shows.');
+  try { r = await fetch(u); } catch (e) { throw new ApiError("Couldn't reach Wikipedia for awards."); }
+  if (!r.ok) throw new ApiError((host ? 'Wikidata' : 'Wikipedia') + ' error ' + r.status + ' while loading awards.');
   return r.json();
 }
 const addDays = (iso, n) => { const d = new Date(iso + 'T12:00:00'); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); };
@@ -2599,6 +2756,8 @@ const ACT = {
   awFilter(b) { const pg = pageStack[pageStack.length - 1]; pg.state.filter = b.dataset.v; pg.render(); },
   awAdd() { const pg = pageStack[pageStack.length - 1]; if (pg && pg.state && pg.state.pick.size) return addNominees(pg); },
   awSet(b) { D.settings.awAlerts = b.dataset.v === '1'; save(); render(); rerenderSettings(); if (D.settings.awAlerts) checkAwardShows(true); },
+  awDetails(b) { const sh = sheetOf(b), d = sh && MI[sh.k]; if (!d) return; const s2 = showSheet(''); s2.awd = d; return loadAwardDetails(d, s2); },
+  awRetry(b) { const sh = sheetOf(b); if (sh && sh.awd) return loadAwardDetails(sh.awd, sh); },
   awAll(b) { const sh = sheetOf(b), d = sh && MI[sh.k]; if (!d) return; d._awAll = !d._awAll; paintInfo(sh, sh.k); },
   rateZero(b) { const sh = sheetOf(b); if (sh && sh.setVal) sh.setVal(0); },
   rateSave(b) { const sh = sheetOf(b); if (!sh || !sh.rate) return; const v = sh.rate.get(); if (v === null) return; const id = sh.rate.id; closeSheet(); setRating(id, v); toast(`Rated ${ratingWords(v).toLowerCase()}`); },
